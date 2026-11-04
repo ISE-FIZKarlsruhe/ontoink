@@ -1,5 +1,48 @@
 # Changelog
 
+## [0.8.0] - 2026-11-04
+
+### Fixed — a 168-concept SKOS vocabulary rendered 1.4 million pixels wide ([#7](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/7))
+
+- **The first layout ran on elements that were about to be hidden.**
+  - The parser emits one node per literal value, so TaDiRAH's 168 concepts became 7,992 nodes, 7,778 of them literals.
+  - Dagre ran over all of them in the Cytoscape constructor, and again after namespace grouping. Only then did the level of detail hide the literals, and `setLodLevel` re-ran nothing but `preset`.
+  - The 46 nodes visible at L2 kept coordinates from a rank thousands of nodes wide: 1,418,910 × 395 px.
+  - Every render path now constructs with `preset` and runs a single layout after clustering and visibility have settled, on the visible subgraph only. Opening TaDiRAH went from a page still blocked when a 30-second load timeout expired to under ten seconds.
+- **Fit could not reach most of the drawing.** `minZoom` was fixed at 0.05; the zoom floor now lowers itself whenever a drawing needs it.
+- **Expanding a namespace group dropped its members into a √n grid** in the middle of whatever surrounded it. Expanding, collapsing and toggling **Group** now lay the visible graph out again.
+- **Query-string IRIs each formed a namespace of their own.** TaDiRAH's ~40 legacy mapping IRIs looked like `…/index.php?tema=10&/discovering`. Namespaces are now cut at `?` before the last `/` or `#`.
+- **Literal-heavy graphs open without their literals.** This applies when they would be small otherwise, as TaDiRAH is: 214 non-literal nodes. Genuinely big graphs keep the metrics splash.
+- **The item under the mouse vanished in the layout, LOD and style dropdowns.** Options were painted white to stay readable under a dark site theme. The browser's hover highlight keeps that background but uses white text, so the hovered item went white on white. The toolbar's selects now ask for a light colour scheme (`color-scheme: light`) instead, which keeps both the list and the highlight readable. The SHACL editor page had the same rule and the same fix.
+
+### Added — the Stratified layout, a Show checklist, layout settings and saved views
+
+- **Stratified layout** (`layout: stratified`; the default from 500 nodes up).
+  - **Why.** Re-running Dagre on just TaDiRAH's visible nodes still gives 33,031 × 1,093 px, because a layered layout puts all 123 depth-2 concepts on one rank.
+  - **Sibling blocks.** Children stack into short columns under their parent and wrap into rows. The row width is searched so the whole drawing fits the canvas, and parents stay above their children.
+  - **Two bands.** Classes (T-Box) sit above instances (A-Box). Each instance forest hangs under its most specific class, and class slots widen to their instance blocks. Blocks are placed by skyline, so nothing overlaps by construction.
+  - **Tiles.** Subtrees that would render below a readability floor fold into tiles, such as *contentAnalysis ▸ 4 narrower · 231 values*. They unfold breadth-first, with attached literal values and mapping IRIs folding before structure.
+  - **Opening and folding.** Clicking a tile opens one level in place, without re-folding anything else. Right-click folds a subtree.
+  - **Hierarchy predicates are a setting.** The default is `rdfs:subClassOf, skos:broader, ^skos:narrower`, so SKOS hierarchies are laid out as hierarchies.
+  - **TaDiRAH result.** The whole vocabulary now fits a 1400 px canvas at a readable scale, with zero overlaps.
+  - **Implementation.** The core is a pure function, `_sbLayout`, with no Cytoscape and no DOM. `tests/test_stratified_layout.py` runs it under Node.
+- **Show ▾ replaces the LOD dropdown.** It has one checkbox per kind (classes, hierarchy, instances, object properties, rdf:type, annotation properties, data properties & literals, OWL restrictions, SHACL, inferred), with counts. The L0–L6 levels stay as presets, and predicate-level `hide_at_level` policies still apply.
+- **⚙ layout settings** for every layout. Examples: Dagre's direction, ranking and gaps; Force's repulsion, edge length and gravity; and Stratified's target shape, hierarchy predicates, instance mode, readability floor, columns and gaps. Changes apply live, and **Reset** restores defaults.
+- **Saved views.**
+  - A view records what is shown, the layout and its settings, nodes you dragged or arranged (pinned, kept per layout, since a position in Dagre means nothing in Stratified), folded tiles, grouping, the style preset and the viewport.
+  - It is remembered per page, graph and ontology fingerprint in `localStorage`, so a refresh keeps it.
+  - **Save view** and **Load view** download and upload it as `.ontoink-view.json`, warning when it was saved for a different version of the ontology. **Reset view** forgets it.
+  - New fence keys: `view:` ships a view with the docs, and `layout:` and `lod:` set the first layout and level.
+  - The controls are added by the runtime to every toolbar (fences, `embed()`, the playground and the tool pages) rather than written into each toolbar copy.
+- **Public API:** `toggleShow`, `applyShowPreset`, `setLayoutParam`, `resetLayoutParams`, `relayout`, `saveView`, `loadView`, `resetView`, `getView`, `foldNode`, `unfoldNode`, `stratifiedLayout`, `layoutSpecs`.
+
+### Changed
+
+- **The whole-graph position cache is gone.** It saved every coordinate per TTL hash, dropped hidden nodes on an LOD sweep, and collided between fences built from one file (both listed under *Known risks* in the roadmap). A saved view's pinned nodes replace it.
+- **The "Focused on … (most connected)" dimming no longer runs** when Stratified is active or a saved view restored the reader's own viewport.
+
+---
+
 ## [0.7.9] - 2026-10-08
 
 ### Fixed — object and datatype properties were drawn as individuals

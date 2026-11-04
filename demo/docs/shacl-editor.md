@@ -32,8 +32,11 @@ Build SHACL shapes visually — no Turtle knowledge needed. Load an existing sha
 /* Every select on this page is a light control on white, but the dropdown list
    is painted by the browser and an <option> does not reliably inherit its
    parent's colour — under the dark site theme the options took the page's white
-   text onto a white popup and the list read as empty. */
-select option { color: #374151; background-color: #fff; }
+   text onto a white popup and the list read as empty. A light colour scheme
+   fixes that without painting each option white, which also hid the item
+   under the mouse (the hover highlight's white text on that white). */
+select { color-scheme: light; }
+select option { color: #374151; }
 select option:disabled { color: #9ca3af; }
 #se-rec-method, #se-rec-params input { color: #374151; background: #fff; }
 </style>

@@ -6,6 +6,31 @@ All notable changes to OntoInk are documented here. This project follows [Semant
 
 ---
 
+## [0.8.0] - 2026-11-04
+
+### Added — a layout for large ontologies, and views that survive a refresh
+
+- **Stratified layout.** It fits a large ontology to the screen instead of growing into one endless row.
+  - Children stack into short columns under their parent, and the drawing takes the canvas's shape.
+  - Classes sit in a band above instances, and each instance hangs under its most specific class.
+  - Subtrees too small to read fold into tiles, such as *contentAnalysis ▸ 4 narrower · 231 values*, that open in place on click.
+  - It is the default from 500 nodes up, or set it with `layout: stratified`. See [Getting Started](getting-started.md#large-ontologies-the-stratified-layout-and-saved-views).
+- **Show ▾** replaces the level-of-detail list. It has one checkbox per kind (instances, data properties & literals, inferred …) with counts, and L0–L6 remain as presets.
+- **⚙ layout settings** for every layout: Dagre's direction and gaps, Force's repulsion, Stratified's target shape, hierarchy predicates and readability floor.
+- **Saved views.**
+  - What is shown, the layout and its settings, and nodes you moved are remembered in your browser.
+  - **Save view** and **Load view** download and upload them as `.ontoink-view.json`; **Reset view** forgets them.
+  - `view:` ships one with your docs.
+
+### Fixed
+
+- **[#7](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/7): TaDiRAH, a 168-concept SKOS vocabulary, rendered 1.4 million px wide.** The first layout ran over 7,778 literal nodes that were hidden right after, and Fit could not zoom out far enough to reach them. Layouts now run once, on what is visible, and the zoom floor follows the drawing.
+- Expanding a namespace group no longer drops its members into a square grid.
+- Query-string IRIs no longer form a namespace each.
+- The item under the mouse no longer vanishes in the toolbar dropdowns.
+
+---
+
 ## [0.7.9] - 2026-10-08
 
 ### Fixed — object and datatype properties were drawn as individuals

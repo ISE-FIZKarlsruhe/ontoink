@@ -18,7 +18,7 @@ Also shipped, though never on this roadmap: shape recommendation with per-constr
 
 | Feature | imp | cre | effort | Why |
 |---|:--:|:--:|:--:|---|
-| **Layout lockfile** — `.ontoink-layout.json` + `layout:` fence key | 8 | 6.5 | M–L | Makes a hand-arranged diagram durable and reviewable. Today an arrangement lives in `localStorage`: private to one browser, colliding between fences built from the same file, invisible to CI. |
+| **Layout lockfile** — `.ontoink-layout.json` + `layout:` fence key | 8 | 6.5 | M | *Partly done (unreleased):* saved views and the `view:` fence key make an arrangement durable and shareable. What remains is making it reviewable — a build warning when a committed view no longer matches the ontology, and a diff-friendly form for pull requests. |
 | **Real figures** — `caption:` / `id:` / `alt:`, numbering, cross-references | 7 | 2 | M | A documentation plugin currently emits a bare `<div>` and authors hand-maintain "Figure 3". |
 | **Select by quality finding** — OntoSniff report → graph selection | 7 | 6.5 | S | The detectors already carry the IRIs; today they render as text next to a selection API that could act on them. |
 | **Explain this edge** — justify an inferred, SHACL or restriction edge | 7 | 6.5 | M | Every OWL-RL rule funnels through one `add(s,p,o)`; widening that turns a black box into a glass box. An unexplained purple edge costs trust. |
@@ -55,7 +55,7 @@ Highest value per line of code, all feasible in a day or two:
 
 Recorded so they are not rediscovered:
 
-- **Position cache** — `_positionsSave` rebuilds the map from the visible nodes only, so an LOD sweep drops coordinates for hidden ones; and the cache key hashes content alone, so two fences built from the same file collide. Both must be fixed before a lockfile is worth shipping.
+- **Position cache** — *resolved (unreleased).* The whole-graph cache is gone; a saved view keeps only the nodes the reader pinned, keyed by page + graph + ontology fingerprint.
 - **Style presets** — `cy.style()` replaces the whole stylesheet, so any overlay (inferred edges, selection halo, a future diff layer) has to be re-appended on every preset switch or it silently disappears.
 - **Compound nodes** — dagre drops edges to parents, `positions()` has no ancestor guard, and no preset declares the category-box selector. Anything that groups a selection into a container inherits all three.
 - **Reasoner parity** — only the JavaScript OWL-RL path can produce justifications; HermiT, Konclude and the server route return proof-free triples. Any "explain" feature has to show that degradation rather than hide it.

@@ -39,7 +39,9 @@ Then `mkdocs serve`. See **[Getting Started](https://ise-fizkarlsruhe.github.io/
 
 ## What you get
 
-- **Interactive graphs** — formal ontology notation, six layouts, pan/zoom/search, minimap, level-of-detail and clustering for large ontologies, style presets (OntoInk, Chowlk, Graffoo, VOWL)
+- **Interactive graphs** — formal ontology notation, seven layouts with tunable settings, pan/zoom/search, minimap, style presets (OntoInk, Chowlk, Graffoo, VOWL)
+- **Large ontologies** — the **Stratified** layout fits a whole hierarchy to the screen. It puts classes above their instances, folds what you could not read into tiles that open in place, and lets you show or hide each kind of element.
+- **Saved views** — what is shown, the layout and its settings, and nodes you moved survive a refresh. You can download or upload them as a file, or ship one with your docs (`view:`).
 - **Editable layout** — colours, shapes, edge styles, shape size and fonts; multi-select with Ctrl+click and a right-click menu for align / distribute / arrange, selection-scoped ontology actions, and undo
 - **SHACL** — constraint overlay on the graph, build-time validation with pySHACL, live re-validation in the inline TTL editor
 - **Shape recommendation** — generate `sh:NodeShape`s for classes with no coverage, from instance data and OWL axioms, with the evidence behind every constraint; or right-click a class and accept proposed constraints one click at a time as they appear on the graph

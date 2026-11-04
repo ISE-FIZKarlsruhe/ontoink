@@ -56,11 +56,13 @@
    took the page's white text onto a white popup and became unreadable — the
    list looked empty. This is deliberately stated once for the whole container:
    every select here is a light control on white, so every option must be too,
-   and fixing them one at a time leaves the next one to be found by a reader. */
-.ontoink-container select option {
-  color: var(--ov-text);
-  background-color: #fff;
-}
+   and fixing them one at a time leaves the next one to be found by a reader.
+   It is done with `color-scheme: light` rather than by painting each option
+   white: a forced option background also overrides the browser's hover
+   highlight, whose text is white, so the item under the mouse vanished
+   (white on white) in the layout, LOD and style dropdowns. */
+.ontoink-container select { color-scheme: light; }
+.ontoink-container select option { color: var(--ov-text); }
 .ontoink-container select option:disabled { color: #9ca3af; }
 .ov-canvas { background: #fff; }
 
@@ -1359,3 +1361,46 @@
 .ov-ghost-trust { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: #6b7280; }
 .ov-ghost-trust input[type="range"] { width: 110px; accent-color: var(--ov-suggest-accent); }
 .ov-ghost-out { font-variant-numeric: tabular-nums; min-width: 3.5em; color: #374151; }
+
+/* ── View controls: Show checklist, layout settings (⚙), saved views ── */
+/* Popovers are injected by _installViewControls and positioned inside the
+   container, under the button that opened them. */
+.ov-gear { padding: 3px 7px; }
+.ov-show-btn { min-width: 6.5em; }
+.oi-pop {
+  position: absolute; z-index: 120; width: 300px; max-height: 70vh; overflow-y: auto;
+  background: #fff; color: var(--ov-text); font: 12.5px/1.4 var(--ov-font);
+  border: 1px solid var(--ov-accent); border-radius: var(--ov-radius);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, .18); padding: 10px 12px;
+}
+.oi-pop-h {
+  margin: 8px 0 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--ov-muted);
+}
+.oi-pop-h:first-child { margin-top: 0; }
+.oi-pop-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.oi-chip {
+  border: 1px solid var(--ov-border); border-radius: 999px; background: #f9fafb; color: var(--ov-text);
+  font: 11px var(--ov-font); padding: 2px 8px; cursor: pointer; white-space: nowrap;
+}
+.oi-chip:hover { border-color: var(--ov-accent); }
+.oi-chip.on { border-color: var(--ov-accent); background: #ecfeff; color: #0e7490; font-weight: 600; }
+.oi-pop-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 3px 0; cursor: pointer;
+}
+.oi-pop-row > span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.oi-pop-row.oi-dim { color: #9ca3af; }
+.oi-pop-row.oi-col { flex-direction: column; align-items: stretch; gap: 3px; cursor: default; }
+.oi-pop-row select, .oi-pop-row input[type="text"] {
+  font: 12px var(--ov-font); border: 1px solid var(--ov-border); border-radius: 4px; padding: 2px 4px;
+  background: #fff; color: var(--ov-text); max-width: 165px;
+}
+.oi-pop-row.oi-col input[type="text"] { max-width: none; }
+.oi-range { display: inline-flex; align-items: center; gap: 6px; }
+.oi-range input[type="range"] { width: 100px; accent-color: var(--ov-accent); }
+.oi-range output { min-width: 3.4em; text-align: right; color: var(--ov-muted); font-variant-numeric: tabular-nums; }
+.oi-n { color: var(--ov-muted); font-variant-numeric: tabular-nums; }
+.oi-pop-note { margin-top: 6px; font-size: 11px; color: var(--ov-muted); }
+.oi-pop-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.oi-pop-foot .oi-pop-note { margin-top: 0; }

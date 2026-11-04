@@ -205,6 +205,48 @@ def _apply_shape_drift(cytoscape_data, shape_path, cfg, source_name):
         log.warning("ontoink: %s", message)
 
 
+_LAYOUT_NAMES = {"stratified", "dagre", "cose", "circle", "concentric", "breadthfirst", "grid"}
+
+
+def _apply_view_options(cytoscape_data, config, docs_dir):
+    """Fence keys that set the reader's first view.
+
+    ``view: path/to/x.ontoink-view.json`` ships a view saved with the
+    toolbar's *Save view* button: what is shown, the layout and its
+    settings, pinned nodes. A reader's own changes (remembered in their
+    browser) still win; *Reset view* returns to this file.
+    ``layout: stratified`` only picks the default algorithm, and ``lod: N``
+    the default level of detail (0-6).
+    """
+    view_rel = config.get("view")
+    if view_rel:
+        view_path = os.path.join(docs_dir, str(view_rel))
+        try:
+            with open(view_path, encoding="utf-8") as fh:
+                view = json.load(fh)
+        except (OSError, ValueError) as exc:
+            log.warning("ontoink: could not read view file %s — %s", view_path, exc)
+        else:
+            if isinstance(view, dict) and view.get("ontoink_view") == 1:
+                cytoscape_data["viewDefault"] = view
+            else:
+                log.warning("ontoink: %s is not an OntoInk view file (no \"ontoink_view\": 1)", view_path)
+
+    layout = config.get("layout")
+    if isinstance(layout, str):
+        name = layout.strip().lower()
+        if name in _LAYOUT_NAMES:
+            cytoscape_data["layoutDefault"] = name
+        else:
+            log.warning("ontoink: unknown layout %r (choose one of %s)", layout, ", ".join(sorted(_LAYOUT_NAMES)))
+
+    if "lod" in config:
+        try:
+            cytoscape_data["lod_default"] = max(0, min(6, int(config["lod"])))
+        except (TypeError, ValueError):
+            log.warning("ontoink: lod must be a number from 0 to 6, got %r", config["lod"])
+
+
 def _collect_report_row(graph_id, config, cytoscape_data):
     """Record this fence's quality numbers for the build-level report.
 
@@ -281,6 +323,9 @@ def render_ontoink(source, language, class_name, options, md, **kwargs):
         # `metrics_splash: false` is read by the JS side as data.metrics_splash.
         if "metrics_splash" in config and isinstance(cytoscape_data, dict):
             cytoscape_data["metrics_splash"] = bool(config["metrics_splash"])
+
+        if isinstance(cytoscape_data, dict):
+            _apply_view_options(cytoscape_data, config, docs_dir)
 
         # ``pixel_ratio: N`` forces the canvas backing-store ratio. Otherwise
         # auto-selected (capped at 2; drops to 1 for graphs >= 500 nodes, where

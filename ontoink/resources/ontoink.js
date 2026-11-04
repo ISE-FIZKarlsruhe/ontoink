@@ -1268,17 +1268,8 @@ var ontoink = (function () {
     return _lodFloorFor(proxy, inst);
   }
 
-  // ==========================================================================
-  // Layout position cache (#4 in docs/big-ontology-plan.md)
-  //
-  // Second open of the same ontology skips the dagre layout and reuses
-  // the positions the user last dragged things to. Keyed by djb2 hash
-  // of the source TTL (or the base64 fence blob when TTL text isn't
-  // available). Persisted in localStorage — 5 MB is enough for a 3 k
-  // node ontology (positions serialize to ~40 bytes each). Full-blown
-  // IndexedDB is a v1.0 upgrade path.
-  var _POS_CACHE_PREFIX = "ontoink.pos.";
-  var _POS_CACHE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+  // djb2 non-crypto hash: keys a saved view to a page + graph and
+  // fingerprints the ontology it was saved for (see _viewKeyFor).
   function _ttlHash(str) {
     // djb2 non-crypto hash; good enough to key cache entries and
     // uniformly distributed for common ontology text.
@@ -1289,75 +1280,6 @@ var ontoink = (function () {
     }
     return (h >>> 0).toString(36);
   }
-  function _posCacheKeyFor(sourceText) {
-    return _POS_CACHE_PREFIX + _ttlHash(sourceText || "");
-  }
-  function _positionsLoad(cacheKey) {
-    if (!cacheKey) return null;
-    try {
-      var raw = window.localStorage && window.localStorage.getItem(cacheKey);
-      if (!raw) return null;
-      var parsed = JSON.parse(raw);
-      if (!parsed || !parsed.positions || !parsed.ts) return null;
-      if (Date.now() - parsed.ts > _POS_CACHE_MAX_AGE_MS) {
-        try { window.localStorage.removeItem(cacheKey); } catch (e) {}
-        return null;
-      }
-      return parsed.positions;
-    } catch (e) { return null; }
-  }
-  function _positionsSave(cacheKey, cy) {
-    if (!cacheKey || !cy) return;
-    try {
-      var positions = {};
-      cy.nodes().forEach(function(n) {
-        // Skip UI wrappers — the hull's position is derived from its
-        // children each render and would only pollute the cache.
-        var d = n.data();
-        if (d && (d.isClusterHull || d.type === "ClusterHull")) return;
-        var p = n.position();
-        positions[n.id()] = { x: Math.round(p.x), y: Math.round(p.y) };
-      });
-      window.localStorage.setItem(cacheKey, JSON.stringify({
-        ts: Date.now(),
-        positions: positions
-      }));
-    } catch (e) {
-      // QuotaExceededError, SecurityError (private-mode Safari), etc.
-      // Silently skip — the graph still works, just no cache speed-up.
-    }
-  }
-  // Apply cached positions to a live cy instance and fit. Returns true
-  // if any positions were restored (caller uses this to skip the dagre
-  // pass, though we currently run dagre first anyway for MVP simplicity).
-  function _applyCachedPositions(cy, cachedPos) {
-    if (!cy || !cachedPos) return false;
-    var restored = 0;
-    cy.nodes().forEach(function(n) {
-      var pos = cachedPos[n.id()];
-      if (pos) { try { n.position(pos); restored++; } catch (e) {} }
-    });
-    if (restored > 0) { try { cy.fit(cy.elements(), 30); } catch (e) {} }
-    return restored > 0;
-  }
-  // `_wirePositionCache` binds a persistent listener for both layout ends and
-  // user drag-drops — not a one-shot `cy.one("layoutstop")` — so a drag after
-  // the initial layout still gets saved. Debounced to 500 ms so a burst of
-  // layout events (dagre + preset) coalesces into one write.
-  function _wirePositionCache(cy, cacheKeyGetter) {
-    var pending = null;
-    function schedule() {
-      if (pending) return;
-      pending = setTimeout(function() {
-        pending = null;
-        var key = cacheKeyGetter();
-        if (key) _positionsSave(key, cy);
-      }, 500);
-    }
-    cy.on("layoutstop", schedule);
-    cy.on("dragfree", "node", schedule);
-  }
-
   // ==========================================================================
   // Faceted browsing (#33 in docs/big-ontology-plan.md)
   //
@@ -1469,6 +1391,7 @@ var ontoink = (function () {
       var floor = _lodFloorForJson(json, inst);
       if (floor > level) return;
       if (!_passesFacetsJson(inst, json)) return;
+      if (!(json.data && json.data.pinned) && !_passesShowJson(inst, json)) return;
       var isEdge = (json.group === "edges") || !!(json.data && json.data.source && json.data.target);
       if (isEdge) edgeCandidates.push({ key: key, json: json });
       else        nodeCandidates.push({ key: key, json: json });
@@ -1536,6 +1459,10 @@ var ontoink = (function () {
           toRemove.push(el); return;
         }
       }
+      // Show checklist: a kind the user switched off goes to the attic like
+      // a facet-hidden element (before the expanded-cluster shortcut, so it
+      // also applies inside an open cluster).
+      if (!_passesShow(inst, d, isEdge)) { toRemove.push(el); return; }
       // cluster interior is managed by sideStore, NOT the LOD attic.
       // Rule: an element whose owning cluster is currently EXPANDED stays
       // visible regardless of LOD level (facet check above already
@@ -1705,7 +1632,12 @@ var ontoink = (function () {
     // Suppressed when inside a batch expand/collapse (toggleSuperNodes) —
     // running setLodLevel mid-loop would evict sibling super-nodes into
     // the attic, corrupting the pre-collapse state for later iterations.
-    if (!inst._batchOp) setLodLevel(id, inst.lodLevel);
+    if (!inst._batchOp) {
+      setLodLevel(id, inst.lodLevel);
+      // The grid above is only a seed; settle the members with the current
+      // layout (issue #7: the grid sat in the middle of a 1.4 Mpx drawing).
+      _runLayout(id, { fit: true, animate: true });
+    }
   }
 
   function collapseSuperNode(id, supernode_id) {
@@ -1779,7 +1711,10 @@ var ontoink = (function () {
     _rebuildClusterBoundary(inst, supernode_id);
     // Suppress the tail LOD run inside a batch collapse — see the twin
     // note in expandSuperNode above.
-    if (!inst._batchOp) setLodLevel(id, inst.lodLevel);
+    if (!inst._batchOp) {
+      setLodLevel(id, inst.lodLevel);
+      _runLayout(id, { fit: true, animate: true });
+    }
   }
 
   // Windowed Attic renderer. First 200 rows on open; scroll near the bottom
@@ -2199,8 +2134,10 @@ var ontoink = (function () {
   function _exploreFromSplash(id) {
     var container = document.getElementById(id); if (!container) return;
     var chosen = container.querySelector('input[name="' + id + '-lod-pick"]:checked');
-    if (chosen) setLodLevel(id, parseInt(chosen.value, 10));
     closeMetricsSplash(id);
+    // A preset sets the Show checklist and lays out what it reveals; the
+    // old setLodLevel kept every restored node at its pre-LOD position.
+    if (chosen) applyShowPreset(id, parseInt(chosen.value, 10));
   }
   function closeMetricsSplash(id) {
     var container = document.getElementById(id); if (!container) return;
@@ -2271,8 +2208,13 @@ var ontoink = (function () {
   function _nsFromNodeData(d) {
     if (d.namespace) return d.namespace;
     var iri = d.iri || d.id || "";
-    var idx = Math.max(iri.lastIndexOf("/"), iri.lastIndexOf("#"));
-    return idx > 0 ? iri.substring(0, idx + 1) : "";
+    // Cut at the query string first: "…/index.php?tema=10&/discovering"
+    // must not become a namespace of its own (TaDiRAH's ~40 legacy mapping
+    // IRIs each formed a one-member namespace and were never grouped).
+    var q = iri.indexOf("?");
+    var base = q > 0 ? iri.substring(0, q) : iri;
+    var idx = Math.max(base.lastIndexOf("/"), base.lastIndexOf("#"));
+    return idx > 0 ? base.substring(0, idx + 1) : "";
   }
 
   // Recompute the boundary edges for one cluster from the pristine
@@ -2540,8 +2482,10 @@ var ontoink = (function () {
     if (superEdges.length) cy.add(superEdges);
 
     inst._nsClustered = true;
-    // Re-layout the grouped view — new node/edge set needs settlement
-    try { cy.layout({ name: "dagre", rankDir: "BT", nodeSep: 60, rankSep: 80, animate: false, fit: true, padding: 30 }).run(); } catch (e) {}
+    // Re-layout the grouped view — new node/edge set needs settlement. While
+    // an instance is booting the single post-LOD layout in _finishBoot does
+    // this, on the visible subgraph only.
+    try { _runLayout(id, { fit: true }); } catch (e) {}
   }
 
   // "Group by namespace" toggle.
@@ -2558,6 +2502,13 @@ var ontoink = (function () {
   function toggleSuperNodes(id, checked) {
     var inst = instances[id]; if (!inst || !inst.cy) return;
     var cy = inst.cy;
+    // Big graphs open ungrouped (Stratified folds subtrees instead), so the
+    // namespace clusters are only built the first time Group is ticked.
+    if (checked && !inst._nsClustered && !(inst.sideStore && Object.keys(inst.sideStore).length)) {
+      var wasBooting = inst._booting;
+      inst._booting = true;
+      try { _autoClusterByNamespace(id); } finally { inst._booting = wasBooting; }
+    }
     inst._batchOp = true;
     try {
       if (!checked) {
@@ -2578,6 +2529,11 @@ var ontoink = (function () {
     }
     inst.showSuperNodes = !!checked;
     setLodLevel(id, inst.lodLevel);
+    if (inst.view) { inst.view.group = !!checked; _saveViewNow(id); }
+    inst._showCountsCache = null;
+    // Members of an expanded cluster used to land in a sqrt(n) grid; lay the
+    // whole visible graph out again instead.
+    _runLayout(id, { fit: true, animate: true });
   }
 
   // Render badge chips as a compact overlay next to each node using the
@@ -2990,7 +2946,10 @@ var ontoink = (function () {
       // becomes overridable per element via oi* data keys (Edit Layout →
       // Size & Typography). See the typography section above.
       style: _appearancePatch(_typoPatch(_baseStyleRules())),
-      layout: { name:"dagre", rankDir:"BT", nodeSep:60, rankSep:80, edgeSep:20, animate:false, fit:true, padding:30 },
+      // No layout here: the first layout runs in _finishBoot, after
+      // clustering and the visibility settings, on the visible subgraph only
+      // (issue #7 — dagre over 7,778 literals that LOD then hid).
+      layout: { name: "preset" },
       // the 0.7.4 motion optimizations now apply only to big graphs,
       // and pixelRatio follows the display instead of being pinned to 1 (which
       // rendered every diagram at half resolution on a HiDPI screen).
@@ -3029,27 +2988,19 @@ var ontoink = (function () {
     // ontoink[cluster] extras are installed). If it comes back empty, the
     // browser-side namespace clusterer takes over so "Group" is meaningful.
     loadSideStore(containerId);
+    // The view (remembered in this browser, shipped with the fence via
+    // `view:`, or the defaults) decides what is shown and how it is laid
+    // out; the old whole-graph position cache is replaced by its pinned
+    // nodes.
+    var _boot = _bootView(containerId);
     _flagBlankNodes(cy);
-    _autoClusterByNamespace(containerId);
+    if (instances[containerId].view.group) _autoClusterByNamespace(containerId);
     _buildFacets(instances[containerId]);
-    // Position cache (#4). Reuse positions from a previous
-    // open so second visits skip the dagre stall. Key = djb2 hash of
-    // the base64 graph blob (stable per TTL). If nothing cached, we
-    // persist positions on layoutstop below.
-    try {
-      var _cacheSrc = container.getAttribute("data-ontoink-graph") || "";
-      instances[containerId]._posCacheKey = _posCacheKeyFor(_cacheSrc);
-      var _cached = _positionsLoad(instances[containerId]._posCacheKey);
-      if (_cached) _applyCachedPositions(cy, _cached);
-      _wirePositionCache(cy, function() { return instances[containerId] && instances[containerId]._posCacheKey; });
-    } catch (e) {}
     setLodLevel(containerId, instances[containerId].lodLevel);
-    // open the metrics splash for big fence-side ontologies too
-    // (#38). Author can suppress via ``metrics_splash: false`` in fence
-    // YAML if they've placed the fence in a static docs page context.
-    if (data.nodes && data.nodes.length >= 500 && data.metrics_splash !== false) {
-      try { openMetricsSplash(containerId); } catch (e) {}
-    }
+    // Lays out the visible subgraph once, installs the Show / ⚙ / view
+    // controls, and opens the metrics splash for genuinely big ontologies
+    // (#38; ``metrics_splash: false`` in the fence YAML suppresses it).
+    _finishBoot(containerId, _boot);
 
     function wirePopup(popup, d) {
       popup.querySelector(".ov-popup-close").addEventListener("click",function(){popup.remove();});
@@ -3147,7 +3098,13 @@ var ontoink = (function () {
     buildLegendOverlay(container, data);
     buildNsOverlay(container, data);
     initMinimap(containerId, cy);
-    autoFocusLargeGraph(instances[containerId], containerId);
+    // Stratified is built to make the whole overview readable, and a saved
+    // view brings back the reader's own zoom: dimming everything but one
+    // neighbourhood would undo both.
+    var _iv = instances[containerId].view;
+    if (!(_iv && (_iv.layout.algorithm === "stratified" || instances[containerId]._viewRestored))) {
+      autoFocusLargeGraph(instances[containerId], containerId);
+    }
 
     var ta = container.querySelector(".ov-editor-textarea");
     if (ta && data.rawTtl) ta.value = data.rawTtl;
@@ -4192,13 +4149,13 @@ var ontoink = (function () {
   }
 
   // ── geometry verbs ────────────────────────────────────────────────────
-  // Programmatic moves never fire `dragfree`, so the position cache
-  // (_wirePositionCache) would not see a hand-aligned arrangement and the
-  // next visit would throw it away. Persist explicitly after every verb.
+  // Selection verbs (align, distribute, tidy…) are hand arrangements, and
+  // programmatic moves never fire `dragfree`: pin the nodes they moved
+  // explicitly so the saved view keeps them on every later layout.
   function _persistPositions(id) {
     var inst = instances[id];
-    if (!inst || !inst._posCacheKey || !inst.cy) return;
-    try { _positionsSave(inst._posCacheKey, inst.cy); } catch (e) {}
+    if (!inst || !inst.cy) return;
+    try { _pinNodes(id, _selNodes(inst.cy)); } catch (e) {}
   }
 
   function alignSelection(id, mode) {
@@ -4612,7 +4569,9 @@ var ontoink = (function () {
     // Legacy boolean signature (true === canvas) still works.
     if (mode === true) mode = "canvas"; else if (mode === false || !mode) mode = "node";
     var cy = inst.cy, sel = _selNodes(cy), n = sel.length;
-    var hidden = cy.elements().filter(function (e) { return e.style("display") === "none"; }).length;
+    // Folded subtrees (Stratified tiles) are not "hidden" in this sense —
+    // Show hidden cannot bring them back; unfolding the tile does.
+    var hidden = cy.elements().filter(function (e) { return e.style("display") === "none" && !e.hasClass("oi-folded"); }).length;
     var h = "";
 
     if (mode === "node") {
@@ -4662,6 +4621,13 @@ var ontoink = (function () {
       h += _ctxItem(id, "isolate", "Isolate (hide everything else)", "target", "Keep the selection and its neighbours, hide the rest");
       h += _ctxItem(id, "hide", "Hide selection", "eyeOff", "Also bound to the Delete key");
       h += _ctxItem(id, "show-hidden", hidden ? "Show hidden elements (" + hidden + ")" : "Show hidden elements", "eye", "", !hidden);
+      if (inst.view && inst.view.layout.algorithm === "stratified") {
+        var oneN = n === 1 ? sel[0] : null, isTile = !!(oneN && oneN.hasClass("oi-fold-tile"));
+        h += _ctxItem(id, isTile ? "unfold-subtree" : "fold-subtree",
+                      isTile ? "Open this tile" : "Fold subtree into a tile", isTile ? "expand" : "layers",
+                      isTile ? "Show what this tile holds" : "Collapse everything below this node into one tile",
+                      !oneN);
+      }
       h += _ctxItem(id, "path", "Path between the 2 selected", "path",
                     "Shortest path — needs exactly two selected nodes", n !== 2);
       h += _ctxSep();
@@ -4790,6 +4756,11 @@ var ontoink = (function () {
     closeContextMenu(id);
     var inst = instances[id]; if (!inst) return;
     if (_CTX_MUTATING.test(verb)) _ctxPushUndo(id);
+    if (verb === "fold-subtree" || verb === "unfold-subtree") {
+      var fsel = _selNodes(inst.cy);
+      if (fsel.length === 1) (verb === "fold-subtree" ? foldNode : unfoldNode)(id, fsel[0].id());
+      return;
+    }
     if (verb.indexOf("align-") === 0) return alignSelection(id, verb.slice(6));
     if (verb === "dist-h") return distributeSelection(id, "h");
     if (verb === "dist-v") return distributeSelection(id, "v");
@@ -5322,7 +5293,7 @@ var ontoink = (function () {
 
   function zoomIn(id){var cy=instances[id]?.cy;if(cy)cy.zoom({level:cy.zoom()*1.25,renderedPosition:{x:cy.width()/2,y:cy.height()/2}});}
   function zoomOut(id){var cy=instances[id]?.cy;if(cy)cy.zoom({level:cy.zoom()/1.25,renderedPosition:{x:cy.width()/2,y:cy.height()/2}});}
-  function fit(id){var cy=instances[id]?.cy;if(cy)cy.fit(null,30);}
+  function fit(id){var cy=instances[id]?.cy;if(cy){_ensureFitZoom(cy);cy.fit(_shownEles(cy),30);}}
   function fullscreen(id){var el=document.getElementById(id);if(document.fullscreenElement===el)document.exitFullscreen();else el.requestFullscreen().catch(function(){});}
 
   // ── Export ─────────────────────────────────────────────────────────────
@@ -6025,7 +5996,8 @@ var ontoink = (function () {
           "text-background-color":"#ede9fe","text-background-opacity":0.95,"text-background-padding":"3px"
         }},
       ])),
-      layout: { name: "dagre", rankDir: "BT", nodeSep: 60, rankSep: 80, edgeSep: 20, animate: false, fit: true, padding: 30 },
+      // First layout runs in _finishBoot, on the visible subgraph only.
+      layout: { name: "preset" },
       // the 0.7.4 motion optimizations now apply only to big graphs,
       // and pixelRatio follows the display instead of being pinned to 1 (which
       // rendered every diagram at half resolution on a HiDPI screen).
@@ -6061,28 +6033,17 @@ var ontoink = (function () {
       _nodeBadgesRendered: new Set(),
       _isPlayground: true
     };
-    // run browser-side namespace clustering on the pasted TTL so
-    // the "Group by namespace" checkbox is meaningful in the playground.
-    // The fence path has an equivalent bootstrap at line ~1848; keeping
-    // the two in sync is deliberate.
+    // Same bootstrap as the fence path (initGraph), keep the two in sync:
+    // the view decides what is shown and how it is laid out, namespace
+    // clustering makes the Group checkbox meaningful, and the one layout
+    // runs after LOD on the visible subgraph.
+    var _boot = _bootView(containerId);
     _flagBlankNodes(cy);
-    _autoClusterByNamespace(containerId);
+    if (instances[containerId].view.group) _autoClusterByNamespace(containerId);
     _buildFacets(instances[containerId]);
-    // Position cache (#4). Keyed off the pasted TTL so the
-    // same paste on a later session recovers its layout.
-    try {
-      instances[containerId]._posCacheKey = _posCacheKeyFor(ttl || "");
-      var _cachedPos = _positionsLoad(instances[containerId]._posCacheKey);
-      if (_cachedPos) _applyCachedPositions(cy, _cachedPos);
-      _wirePositionCache(cy, function() { return instances[containerId] && instances[containerId]._posCacheKey; });
-    } catch (e) {}
-    // Bootstrap the LOD pipeline so the toolbar controls in
-    // demo/docs/playground.md take effect the moment the graph appears.
     setLodLevel(containerId, instances[containerId].lodLevel);
-    // on big graphs, open the metrics dashboard splash so the
-    // user sees the shape of what they pasted (with a LOD picker) before
-    // committing to a first render (#38 in docs/big-ontology-plan.md).
-    if (_isBigGraph) { try { openMetricsSplash(containerId); } catch (e) {} }
+    // Also opens the metrics splash on genuinely big pastes (#38).
+    _finishBoot(containerId, _boot);
 
     // Wire tap events
     function wirePlaygroundPopup(popup, d) {
@@ -6205,19 +6166,1532 @@ var ontoink = (function () {
     });
   }
 
-  // ── Layout Switcher ────────────────────────────────────────────────────
+  // ── Stratified Blocks layout: pure core ───────────────────────────────
+  //
+  // Why a new layout (GitHub issue #7): every layered layout puts all nodes
+  // of one hierarchy depth on one rank, so a wide-and-shallow vocabulary such
+  // as TaDiRAH (123 concepts at depth 2) becomes a 33,000 px row that no zoom
+  // level can read. This layout keeps "parent above children" but shapes the
+  // drawing to the screen:
+  //
+  //   1. Sibling blocks. Leaf children stack into a small grid under their
+  //      parent; inner children's blocks wrap into rows no wider than a row
+  //      width W. W is searched globally so the whole drawing best fits the
+  //      target box (the canvas, or an explicit aspect ratio).
+  //   2. Coupled bands. Classes (band "T") are laid out above instances
+  //      (band "A"). Each instance forest hangs under its most specific
+  //      class; a class's slot is widened to its instance block, and the
+  //      A-Box blocks are placed by skyline under their class, so nothing
+  //      overlaps by construction.
+  //   3. Readability budget. If the best fit still renders boxes below
+  //      `minScale`, subtrees fold into tiles, unfolded breadth-first until
+  //      the budget is spent. `unfolded` / `folded` carry the user's own
+  //      choices, which always win.
+  //
+  // Input:  graph = { nodes: [{id, w, h, band: "T"|"A", label}],
+  //                   hier:  [[childId, parentId]],   hierarchy relations
+  //                   types: [[instanceId, classId]], rdf:type
+  //                   links: [[a, b]] }               anything else
+  // Output: { positions: {id: {x, y}} (centres of visible nodes),
+  //           hidden: [ids folded away], folded: [tile ids],
+  //           tiles: {id: {classes, instances}}, rowWidth, width, height, scale }
+  //
+  // No cytoscape and no DOM in here: tests/test_stratified_layout.py runs it
+  // under Node.
+  function _sbLayout(graph, opts) {
+    graph = graph || {};
+    opts = opts || {};
+    var GX = opts.nodeGap != null ? Math.max(0, +opts.nodeGap) : 14;
+    var GY = opts.rowGap != null ? Math.max(0, +opts.rowGap) : Math.round(GX * 0.7);
+    var LG = opts.levelGap != null ? Math.max(0, +opts.levelGap) : 34;
+    var BG = opts.bandGap != null ? Math.max(0, +opts.bandGap) : 60;
+    var MAXC = opts.maxCols > 0 ? (opts.maxCols | 0) : 0;
+    var PAD = opts.padding != null ? +opts.padding : 30;
+    var VW = (opts.viewport && opts.viewport.w > 0) ? +opts.viewport.w : 1600;
+    var VH = (opts.viewport && opts.viewport.h > 0) ? +opts.viewport.h : 900;
+    if (opts.aspect > 0) VH = VW / +opts.aspect;
+    var TA = Math.max(0.05, (VW - 2 * PAD) / Math.max(1, VH - 2 * PAD));
+    var COUNT = opts.instances === "count";
+    var TILE_W = opts.tileMinW > 0 ? +opts.tileMinW : 110;
+    var TILE_H = opts.tileExtraH >= 0 && opts.tileExtraH != null ? +opts.tileExtraH : 16;
+    var userUnfolded = {}, userFolded = {};
+    (opts.unfolded || []).forEach(function (id) { userUnfolded[id] = true; });
+    (opts.folded || []).forEach(function (id) { userFolded[id] = true; });
+
+    var byId = {}, order = [];
+    (graph.nodes || []).forEach(function (n, i) {
+      if (!n || n.id == null || byId[n.id]) return;
+      byId[n.id] = { id: n.id, w: Math.max(1, +n.w || 1), h: Math.max(1, +n.h || 1),
+                     band: n.band === "T" ? "T" : "A", label: String(n.label != null ? n.label : n.id),
+                     literal: n.kind === "literal" };
+      order.push(n.id);
+    });
+    var empty = { positions: {}, hidden: [], folded: [], tiles: {}, rowWidth: 0, width: 0, height: 0, scale: 1 };
+    if (!order.length) return empty;
+    // Deterministic order regardless of input order: label, then id.
+    function cmp(a, b) {
+      var A = byId[a], B = byId[b];
+      if (A.label !== B.label) return A.label < B.label ? -1 : 1;
+      return String(a) < String(b) ? -1 : (String(a) > String(b) ? 1 : 0);
+    }
+    order.sort(cmp);
+
+    // ── forests ──
+    var parent = {}, kids = {};
+    function isAncestor(a, b) {          // is a an ancestor of (or equal to) b?
+      for (var x = b, g = 0; x !== undefined && g < 1e6; x = parent[x], g++) if (x === a) return true;
+      return false;
+    }
+    function adopt(c, p) { parent[c] = p; (kids[p] = kids[p] || []).push(c); }
+    (graph.hier || []).filter(function (r) {
+      return r && byId[r[0]] && byId[r[1]] && r[0] !== r[1] && byId[r[0]].band === byId[r[1]].band;
+    }).sort(function (r, s) { return cmp(r[0], s[0]) || cmp(r[1], s[1]); }).forEach(function (r) {
+      if (parent[r[0]] !== undefined || isAncestor(r[0], r[1])) return;   // first parent wins; no cycles
+      adopt(r[0], r[1]);
+    });
+    var depthMemo = {};
+    function depth(id) {
+      if (depthMemo[id] != null) return depthMemo[id];
+      var d = 0; for (var x = parent[id]; x !== undefined && d < 1e6; x = parent[x]) d++;
+      return (depthMemo[id] = d);
+    }
+    // Anchor every A-root under its most specific (deepest) visible class.
+    var typesOf = {}, anchor = {};
+    (graph.types || []).forEach(function (r) {
+      if (!r || !byId[r[0]] || !byId[r[1]] || byId[r[0]].band !== "A" || byId[r[1]].band !== "T") return;
+      (typesOf[r[0]] = typesOf[r[0]] || []).push(r[1]);
+    });
+    order.forEach(function (id) {
+      if (byId[id].band !== "A" || parent[id] !== undefined || !typesOf[id]) return;
+      anchor[id] = typesOf[id].slice().sort(function (a, b) { return (depth(b) - depth(a)) || cmp(a, b); })[0];
+    });
+    // Satellites: untyped, unparented A nodes (literals, legacy mapping IRIs)
+    // hang under their first placed neighbour instead of floating far away.
+    var nbrs = {};
+    (graph.links || []).forEach(function (r) {
+      if (!r || !byId[r[0]] || !byId[r[1]] || r[0] === r[1]) return;
+      (nbrs[r[0]] = nbrs[r[0]] || []).push(r[1]);
+      (nbrs[r[1]] = nbrs[r[1]] || []).push(r[0]);
+    });
+    function rootOf(id) { var x = id, g = 0; while (parent[x] !== undefined && g++ < 1e6) x = parent[x]; return x; }
+    // Satellites are second-tier when folding: a concept's 46 literal values
+    // must not stop the concept itself from being opened.
+    var sat = {};
+    for (var round = 0, changed = true; changed && round < 8; round++) {
+      changed = false;
+      for (var oi = 0; oi < order.length; oi++) {
+        var sid = order[oi];
+        if (byId[sid].band !== "A" || parent[sid] !== undefined || anchor[sid] !== undefined) continue;
+        var ns = (nbrs[sid] || []).slice().sort(cmp);
+        for (var ni = 0; ni < ns.length; ni++) {
+          var m = ns[ni];
+          if (byId[m].band === "T") { anchor[sid] = m; sat[sid] = true; changed = true; break; }
+          if (anchor[rootOf(m)] !== undefined && !isAncestor(sid, m)) { adopt(sid, m); sat[sid] = true; changed = true; break; }
+        }
+      }
+    }
+    Object.keys(kids).forEach(function (k) { kids[k].sort(cmp); });
+    var tRoots = [], anchored = {}, loose = [];
+    order.forEach(function (id) {
+      if (parent[id] !== undefined) return;
+      if (byId[id].band === "T") tRoots.push(id);
+      else if (anchor[id] !== undefined) (anchored[anchor[id]] = anchored[anchor[id]] || []).push(id);
+      else loose.push(id);
+    });
+
+    // ── folding ──
+    // Fold tree: a node's hierarchy children, plus (for a class) the
+    // instance forests anchored under it.
+    function foldKids(id) {
+      var k = kids[id] || [];
+      if (byId[id].band === "T" && anchored[id] && !COUNT) k = k.concat(anchored[id]);
+      return k;
+    }
+    function descendants(id, out) {
+      var st = foldKids(id).slice();
+      while (st.length) { var x = st.pop(); if (out[x]) continue; out[x] = true; st.push.apply(st, foldKids(x)); }
+      return out;
+    }
+    var F = {}, SF = {}, H = {}, countedHidden = {};
+    if (COUNT) {
+      Object.keys(anchored).forEach(function (c) {
+        anchored[c].forEach(function (r) {
+          countedHidden[r] = true;
+          var d = {}; d[r] = true;
+          var st = [r];
+          while (st.length) { var x = st.pop(); (kids[x] || []).forEach(function (k) { if (!d[k]) { d[k] = true; st.push(k); } }); }
+          Object.keys(d).forEach(function (k) { countedHidden[k] = true; });
+        });
+      });
+    }
+    function structKids(id) { return foldKids(id).filter(function (k) { return !sat[k] && !countedHidden[k]; }); }
+    function satKids(id) { return foldKids(id).filter(function (k) { return sat[k] && !countedHidden[k]; }); }
+    // F: fully folded (everything below hidden). SF: only the node's
+    // satellites hidden, its structure stays open.
+    function setFolds(foldSet, satFoldSet) {
+      F = foldSet; SF = satFoldSet || {}; H = {};
+      Object.keys(countedHidden).forEach(function (k) { H[k] = true; });
+      Object.keys(F).forEach(function (id) { if (!H[id]) descendants(id, H); });
+      Object.keys(SF).forEach(function (id) {
+        if (H[id] || F[id]) return;
+        satKids(id).forEach(function (k) { if (!H[k]) { H[k] = true; descendants(k, H); } });
+      });
+      Object.keys(F).forEach(function (id) { if (H[id]) delete F[id]; });  // a fold inside a fold is moot
+      Object.keys(SF).forEach(function (id) { if (H[id] || F[id]) delete SF[id]; });
+    }
+
+    // ── geometry for one row width W ──
+    var aBlock = {};
+    function boxOf(id) {
+      var n = byId[id], w = n.w, h = n.h;
+      var tile = F[id] || SF[id] || (COUNT && anchored[id]);
+      if (tile) { w = Math.max(w, TILE_W); h += TILE_H; }
+      if (n.band === "T" && aBlock[id] && aBlock[id].w > w) w = aBlock[id].w;
+      return { w: w, h: h };
+    }
+    function visKids(id) {
+      if (F[id]) return [];
+      return (kids[id] || []).filter(function (k) { return !H[k]; });
+    }
+    function pack(parts, W) {
+      var rows = [], cur = [], cw = 0;
+      parts.forEach(function (p) {
+        var add = (cur.length ? GX : 0) + p.w;
+        if (cur.length && cw + add > W) { rows.push({ parts: cur, w: cw }); cur = []; cw = 0; add = p.w; }
+        cur.push(p); cw += add;
+      });
+      if (cur.length) rows.push({ parts: cur, w: cw });
+      var w = 0; rows.forEach(function (r) { if (r.w > w) w = r.w; });
+      var items = [], y = 0;
+      rows.forEach(function (r, ri) {
+        var x = (w - r.w) / 2, rh = 0;
+        r.parts.forEach(function (p) {
+          for (var i = 0; i < p.items.length; i++) { var it = p.items[i]; items.push([it[0], it[1] + x, it[2] + y, it[3], it[4]]); }
+          x += p.w + GX; if (p.h > rh) rh = p.h;
+        });
+        y += rh + (ri < rows.length - 1 ? LG : 0);
+      });
+      return { w: w, h: y, items: items };
+    }
+    function grid(ids, W) {
+      var n = ids.length, bx = ids.map(boxOf), maxW = 0;
+      bx.forEach(function (b) { if (b.w > maxW) maxW = b.w; });
+      var kMax = Math.min(n, Math.ceil(Math.sqrt(n * 6)) + 2);
+      if (MAXC) kMax = Math.min(kMax, MAXC);
+      kMax = Math.max(1, Math.min(kMax, Math.floor((W + GX) / (maxW + GX)) || 1));
+      var best = null;
+      for (var k = 1; k <= kMax; k++) {
+        var rows = Math.ceil(n / k), cw = [], rh = [], i;
+        for (i = 0; i < k; i++) cw.push(0);
+        for (i = 0; i < rows; i++) rh.push(0);
+        for (i = 0; i < n; i++) {
+          var c = i % k, r = (i / k) | 0;
+          if (bx[i].w > cw[c]) cw[c] = bx[i].w;
+          if (bx[i].h > rh[r]) rh[r] = bx[i].h;
+        }
+        var gw = GX * (k - 1), gh = GY * (rows - 1);
+        for (i = 0; i < k; i++) gw += cw[i];
+        for (i = 0; i < rows; i++) gh += rh[i];
+        var score = Math.abs(Math.log(gw / gh) - Math.log(TA));
+        if (!best || score < best.score - 1e-9) best = { k: k, cw: cw, rh: rh, w: gw, h: gh, score: score };
+      }
+      var items = [], cx = [0], ry = [0], j;
+      for (j = 1; j < best.k; j++) cx.push(cx[j - 1] + best.cw[j - 1] + GX);
+      for (j = 1; j < best.rh.length; j++) ry.push(ry[j - 1] + best.rh[j - 1] + GY);
+      for (j = 0; j < n; j++) {
+        var cc = j % best.k, rr = (j / best.k) | 0;
+        items.push([ids[j], cx[cc] + (best.cw[cc] - bx[j].w) / 2, ry[rr], bx[j].w, bx[j].h]);
+      }
+      return { w: best.w, h: best.h, items: items };
+    }
+    function block(id, W) {
+      var b = boxOf(id), ch = visKids(id);
+      if (!ch.length) return { w: b.w, h: b.h, items: [[id, 0, 0, b.w, b.h]] };
+      // Tiles sit among their open siblings in sibling order, so opening one
+      // replaces it in place instead of moving it out of a leaf grid.
+      var leaves = [], parts = [];
+      ch.forEach(function (k) { if (visKids(k).length || F[k] || SF[k]) parts.push(block(k, W)); else leaves.push(k); });
+      if (leaves.length) parts.push(grid(leaves, W));
+      var pk = pack(parts, W);
+      var w = Math.max(b.w, pk.w), items = [[id, (w - b.w) / 2, 0, b.w, b.h]];
+      var dx = (w - pk.w) / 2, dy = b.h + LG;
+      for (var i = 0; i < pk.items.length; i++) { var it = pk.items[i]; items.push([it[0], it[1] + dx, it[2] + dy, it[3], it[4]]); }
+      return { w: w, h: dy + pk.h, items: items };
+    }
+    function forest(roots, W) { return pack(roots.map(function (r) { return block(r, W); }), W); }
+    function layoutAt(W) {
+      aBlock = {};
+      if (!COUNT) {
+        Object.keys(anchored).forEach(function (c) {
+          if (H[c] || F[c]) return;
+          var rs = anchored[c].filter(function (r) { return !H[r]; });
+          if (rs.length) aBlock[c] = forest(rs, W);
+        });
+      }
+      var tr = tRoots.filter(function (r) { return !H[r]; });
+      var T = tr.length ? forest(tr, W) : { w: 0, h: 0, items: [] };
+      var place = {};
+      T.items.forEach(function (it) { place[it[0]] = it; });
+      // Skyline over the A band: each class's block goes as high as it can
+      // at its class's x, never overlapping an earlier block.
+      var y0 = T.items.length ? T.h + BG : 0, placed = [];
+      function landY(x, w) {
+        var y = y0;
+        for (var i = 0; i < placed.length; i++) {
+          var p = placed[i];
+          if (x < p.x2 + GX && p.x1 < x + w + GX && p.y2 + LG > y) y = p.y2 + LG;
+        }
+        return y;
+      }
+      // Straight under the class if it lands high enough; otherwise beside
+      // an earlier block, so a small block (a concept scheme) is not pushed
+      // under a wide one and its edges do not cross the whole drawing.
+      function drop(blk, want) {
+        var cands = [want];
+        placed.forEach(function (p) { cands.push(p.x2 + GX, p.x1 - GX - blk.w); });
+        var x = want, y = landY(want, blk.w), score = y;
+        for (var ci = 1; ci < cands.length; ci++) {
+          var cy2 = landY(cands[ci], blk.w), sc = cy2 + 0.5 * Math.abs(cands[ci] - want);
+          if (sc < score - 1e-9) { score = sc; x = cands[ci]; y = cy2; }
+        }
+        placed.push({ x1: x, x2: x + blk.w, y2: y + blk.h });
+        for (var j = 0; j < blk.items.length; j++) { var it = blk.items[j]; place[it[0]] = [it[0], it[1] + x, it[2] + y, it[3], it[4]]; }
+      }
+      Object.keys(aBlock).sort(function (a, b) {
+        var pa = place[a], pb = place[b];
+        return ((pa ? pa[2] : 0) - (pb ? pb[2] : 0)) || ((pa ? pa[1] : 0) - (pb ? pb[1] : 0)) || cmp(a, b);
+      }).forEach(function (c) {
+        var pc = place[c], blk = aBlock[c];
+        drop(blk, pc ? pc[1] + pc[3] / 2 - blk.w / 2 : 0);
+      });
+      var lr = loose.filter(function (r) { return !H[r]; });
+      if (lr.length) drop(forest(lr, W), 0);
+      var x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity;
+      Object.keys(place).forEach(function (k) {
+        var it = place[k];
+        if (it[1] < x1) x1 = it[1]; if (it[2] < y1) y1 = it[2];
+        if (it[1] + it[3] > x2) x2 = it[1] + it[3]; if (it[2] + it[4] > y2) y2 = it[2] + it[4];
+      });
+      var w = Math.max(1, x2 - x1), h = Math.max(1, y2 - y1);
+      return { place: place, W: W, x1: x1, y1: y1, w: w, h: h,
+               s: Math.min((VW - 2 * PAD) / w, (VH - 2 * PAD) / h) };
+    }
+    function search() {
+      if (opts.rowWidth > 0) return layoutAt(+opts.rowWidth);
+      // Narrowest useful row = widest single box. Clear the instance-block
+      // widths first: they belong to the previous W and would inflate classes.
+      aBlock = {};
+      var lo = 1;
+      order.forEach(function (id) { if (!H[id]) { var b = boxOf(id); if (b.w > lo) lo = b.w; } });
+      var wide = layoutAt(Infinity), hi = Math.max(lo, wide.w);
+      var best = wide, steps = 24, cands = [];
+      for (var i = 0; i <= steps; i++) cands.push(lo * Math.pow(hi / lo, i / steps));
+      var bi = -1;
+      cands.forEach(function (W, i) { var L = layoutAt(W); if (L.s > best.s + 1e-9) { best = L; bi = i; } });
+      if (bi >= 0) {   // refine between the neighbours of the best candidate
+        var a = cands[Math.max(0, bi - 1)], b = cands[Math.min(cands.length - 1, bi + 1)];
+        for (var j = 1; j < 8; j++) { var L2 = layoutAt(a + (b - a) * j / 8); if (L2.s > best.s + 1e-9) best = L2; }
+      }
+      return best;
+    }
+
+    var base = {}, baseSat = {};
+    Object.keys(userFolded).forEach(function (id) { if (byId[id] && foldKids(id).length) base[id] = true; });
+    (opts.satFolded || []).forEach(function (id) { if (byId[id] && !userUnfolded[id] && satKids(id).length) baseSat[id] = true; });
+    // Opening a tile reveals one level: its children that have children of
+    // their own arrive folded, so a 1,000-class subtree does not explode.
+    (opts.stepOpen || []).forEach(function (id) {
+      if (!byId[id]) return;
+      foldKids(id).forEach(function (k) { if (!userUnfolded[k] && foldKids(k).length) base[k] = true; });
+    });
+    setFolds(Object.assign({}, base), Object.assign({}, baseSat));
+    var best = search();
+    var sMin = opts.minScale > 0 ? +opts.minScale : 0;
+    if (sMin && best.s < sMin) {
+      // Readability budget: how many boxes fit at sMin. Structure unfolds
+      // breadth-first first; satellites (literal values, mapping IRIs)
+      // only get what is left, and are summarised on their parent if not.
+      var area = 0, cnt = 0;
+      order.forEach(function (id) {
+        if (countedHidden[id]) return;
+        var n = byId[id]; area += (n.w + GX) * (n.h + GY); cnt++;
+      });
+      var budget = Math.max(1, Math.floor((VW - 2 * PAD) * (VH - 2 * PAD) / (sMin * sMin) / (1.6 * area / Math.max(1, cnt))));
+      // A node the user opened stays open, and so does every ancestor on
+      // its way up the fold tree (otherwise it would be hidden anyway).
+      var forceOpen = {};
+      Object.keys(userUnfolded).forEach(function (id) {
+        for (var x = id, g = 0; byId[x] && g < 1e6; g++) {
+          forceOpen[x] = true;
+          if (parent[x] !== undefined) x = parent[x];
+          else if (anchor[x] !== undefined && !COUNT) x = anchor[x];
+          else break;
+        }
+      });
+      var roots = tRoots.concat(loose).filter(function (r) { return !countedHidden[r]; });
+      // Fold for a box budget b; returns the resulting scale.
+      function tryBudget(b) {
+        var fs = Object.assign({}, base), sfs = {}, q = roots.slice(), seen = q.length;
+        for (var qi = 0; qi < q.length; qi++) {
+          var v = q[qi], sk = structKids(v);
+          if (!sk.length || fs[v]) continue;
+          if (forceOpen[v] || seen + sk.length <= b) { seen += sk.length; q.push.apply(q, sk); }
+          else fs[v] = true;
+        }
+        for (var si = 0; si < q.length; si++) {
+          var u = q[si];
+          if (fs[u]) continue;
+          var sk2 = satKids(u);
+          if (!sk2.length) continue;
+          if (forceOpen[u] || seen + sk2.length <= b) { seen += sk2.length; q.push.apply(q, sk2); }
+          else sfs[u] = true;
+        }
+        setFolds(fs, sfs);
+        best = search();
+        return { b: b, s: best.s, fs: fs, sfs: sfs };
+      }
+      // The area estimate is only a starting point: shrink until readable,
+      // then binary-search back up so no more is folded than necessary.
+      var ok = null, bad = null, cur = tryBudget(budget);
+      for (var g = 0; g < 14; g++) {
+        if (cur.s >= sMin) { ok = cur; if (bad) break; if (cur.b >= order.length) break; cur = tryBudget(Math.ceil(cur.b * 1.5)); }
+        else { bad = cur; if (ok || cur.b <= roots.length) break; cur = tryBudget(Math.max(roots.length, Math.floor(cur.b * 0.75))); }
+      }
+      for (var bs = 0; ok && bad && bs < 6 && bad.b - ok.b > 1; bs++) {
+        var mid = tryBudget(Math.floor((ok.b + bad.b) / 2));
+        if (mid.s >= sMin) ok = mid; else bad = mid;
+      }
+      var pick = ok || cur;
+      setFolds(pick.fs, pick.sfs);
+      best = search();
+    }
+
+    // ── output ──
+    var positions = {};
+    Object.keys(best.place).forEach(function (k) {
+      var it = best.place[k], n = byId[k];
+      // centre of the node's own box at the top of its (possibly wider) slot
+      positions[k] = { x: Math.round((it[1] - best.x1 + it[3] / 2) * 100) / 100,
+                       y: Math.round((it[2] - best.y1 + n.h / 2) * 100) / 100 };
+    });
+    // What a tile hides, in the words a reader expects: subclasses (T band),
+    // instances (under a class), narrower items (A-band hierarchy), literal
+    // values, and other linked satellites.
+    var tiles = {};
+    function tally(id) {
+      var d = {}, t = { classes: 0, instances: 0, narrower: 0, values: 0, linked: 0 };
+      if (F[id]) descendants(id, d);
+      if (SF[id]) satKids(id).forEach(function (k) { d[k] = true; descendants(k, d); });
+      if (COUNT && anchored[id]) anchored[id].forEach(function (r) {
+        d[r] = true; var st = [r];
+        while (st.length) { var x = st.pop(); (kids[x] || []).forEach(function (k) { if (!d[k]) { d[k] = true; st.push(k); } }); }
+      });
+      var rootT = byId[id].band === "T";
+      Object.keys(d).forEach(function (k) {
+        var n = byId[k];
+        if (n.band === "T") t.classes++;
+        else if (n.literal) t.values++;
+        else if (sat[k]) t.linked++;
+        else if (rootT) t.instances++;
+        else t.narrower++;
+      });
+      return t;
+    }
+    Object.keys(F).forEach(function (id) { tiles[id] = tally(id); });
+    Object.keys(SF).forEach(function (id) { tiles[id] = tally(id); });
+    if (COUNT) Object.keys(anchored).forEach(function (c) { if (!H[c] && !tiles[c]) tiles[c] = tally(c); });
+    return {
+      positions: positions,
+      hidden: Object.keys(H).sort(),
+      folded: Object.keys(F).concat(Object.keys(SF)).sort(),
+      fullyFolded: Object.keys(F).sort(),
+      satFolded: Object.keys(SF).sort(),
+      tiles: tiles,
+      rowWidth: best.W === Infinity ? 0 : Math.round(best.W * 100) / 100,
+      width: Math.round(best.w), height: Math.round(best.h),
+      scale: Math.round(best.s * 1000) / 1000
+    };
+  }
+
+  // ── Layout settings (the ⚙ next to the layout picker) ─────────────────
+  //
+  // One spec per algorithm. The popover renders straight from these, the
+  // saved view stores values keyed by `key`, and _coerceLayoutParams makes
+  // an uploaded or hand-edited view safe to apply.
+  var _LAYOUT_SPECS = {
+    stratified: { label: "Stratified", params: [
+      { key: "aspect", label: "Target shape", type: "select", def: "fit",
+        options: [["fit", "Fit the canvas"], ["1.78", "16:9"], ["1.33", "4:3"], ["1", "Square"], ["3", "Wide 3:1"], ["0.6", "Tall 3:5"]] },
+      { key: "hierarchy", label: "Hierarchy via", type: "text", def: "rdfs:subClassOf, skos:broader, ^skos:narrower",
+        title: "Predicates that mean 'child → parent'. Prefix with ^ when the subject is the parent (e.g. ^skos:narrower)." },
+      { key: "instances", label: "Instances", type: "select", def: "under-class",
+        options: [["under-class", "Under their class"], ["count", "Count on the class"]] },
+      { key: "floor", label: "Readability floor", type: "range", min: 0, max: 14, step: 1, def: 9, unit: "px", zero: "off",
+        title: "Subtrees whose labels would render smaller than this at fit-to-screen fold into tiles. 0 turns folding off." },
+      { key: "maxCols", label: "Max columns per block", type: "range", min: 0, max: 12, step: 1, def: 0, zero: "auto" },
+      { key: "nodeGap", label: "Node gap", type: "range", min: 4, max: 80, step: 2, def: 14, unit: "px" },
+      { key: "levelGap", label: "Level gap", type: "range", min: 10, max: 160, step: 2, def: 34, unit: "px" },
+      { key: "bandGap", label: "T-Box / A-Box gap", type: "range", min: 20, max: 240, step: 4, def: 60, unit: "px" }
+    ] },
+    dagre: { label: "Dagre", params: [
+      { key: "rankDir", label: "Direction", type: "select", def: "BT",
+        options: [["BT", "Bottom → top"], ["TB", "Top → bottom"], ["LR", "Left → right"], ["RL", "Right → left"]] },
+      { key: "ranker", label: "Ranking", type: "select", def: "network-simplex",
+        options: [["network-simplex", "Network simplex"], ["tight-tree", "Tight tree"], ["longest-path", "Longest path"]] },
+      { key: "nodeSep", label: "Node gap", type: "range", min: 10, max: 200, step: 5, def: 60, unit: "px" },
+      { key: "rankSep", label: "Rank gap", type: "range", min: 10, max: 300, step: 5, def: 80, unit: "px" },
+      { key: "edgeSep", label: "Edge gap", type: "range", min: 0, max: 100, step: 5, def: 20, unit: "px" }
+    ] },
+    cose: { label: "Force", params: [
+      { key: "nodeRepulsion", label: "Repulsion", type: "range", min: 1000, max: 60000, step: 1000, def: 8000 },
+      { key: "idealEdgeLength", label: "Edge length", type: "range", min: 20, max: 300, step: 10, def: 80, unit: "px" },
+      { key: "gravity", label: "Gravity", type: "range", min: 0, max: 5, step: 0.1, def: 1 },
+      { key: "numIter", label: "Iterations", type: "range", min: 100, max: 5000, step: 100, def: 1000 },
+      { key: "componentSpacing", label: "Component gap", type: "range", min: 10, max: 300, step: 10, def: 40, unit: "px" }
+    ] },
+    circle: { label: "Circle", params: [
+      { key: "spacingFactor", label: "Spacing", type: "range", min: 0.3, max: 3, step: 0.1, def: 1 },
+      { key: "avoidOverlap", label: "Avoid overlap", type: "check", def: true }
+    ] },
+    concentric: { label: "Concentric", params: [
+      { key: "levelWidth", label: "Degree band per ring", type: "range", min: 1, max: 10, step: 1, def: 2 },
+      { key: "minNodeSpacing", label: "Node gap", type: "range", min: 0, max: 100, step: 5, def: 10, unit: "px" },
+      { key: "spacingFactor", label: "Spacing", type: "range", min: 0.3, max: 3, step: 0.1, def: 1 }
+    ] },
+    breadthfirst: { label: "Tree", params: [
+      { key: "directed", label: "Follow edge direction", type: "check", def: false },
+      { key: "circle", label: "Radial", type: "check", def: false },
+      { key: "spacingFactor", label: "Spacing", type: "range", min: 0.3, max: 3, step: 0.05, def: 1.25 }
+    ] },
+    grid: { label: "Grid", params: [
+      { key: "spacingFactor", label: "Spacing", type: "range", min: 0.3, max: 3, step: 0.1, def: 1 },
+      { key: "avoidOverlap", label: "Avoid overlap", type: "check", def: true },
+      { key: "condense", label: "Condense", type: "check", def: false }
+    ] }
+  };
+
+  function _coerceLayoutParams(algo, raw) {
+    var spec = _LAYOUT_SPECS[algo], out = {};
+    if (!spec) return out;
+    raw = (raw && typeof raw === "object") ? raw : {};
+    spec.params.forEach(function (p) {
+      var v = raw[p.key];
+      if (p.type === "select") {
+        var ok = p.options.some(function (o) { return o[0] === String(v); });
+        out[p.key] = ok ? String(v) : p.def;
+      } else if (p.type === "range") {
+        var n = parseFloat(v);
+        out[p.key] = isFinite(n) ? Math.min(p.max, Math.max(p.min, n)) : p.def;
+      } else if (p.type === "check") {
+        out[p.key] = (typeof v === "boolean") ? v : p.def;
+      } else {
+        out[p.key] = (typeof v === "string") ? v.slice(0, 600) : p.def;
+      }
+    });
+    return out;
+  }
+
+  function _cyLayoutOptions(algo, p) {
+    var o = { name: algo };
+    if (algo === "dagre") {
+      o.rankDir = p.rankDir; o.ranker = p.ranker; o.nodeSep = p.nodeSep; o.rankSep = p.rankSep; o.edgeSep = p.edgeSep;
+    } else if (algo === "cose") {
+      o.nodeRepulsion = function () { return p.nodeRepulsion; };
+      o.idealEdgeLength = function () { return p.idealEdgeLength; };
+      o.gravity = p.gravity; o.numIter = p.numIter; o.componentSpacing = p.componentSpacing;
+    } else if (algo === "circle") {
+      o.spacingFactor = p.spacingFactor; o.avoidOverlap = p.avoidOverlap;
+    } else if (algo === "concentric") {
+      o.concentric = function (n) { return n.degree(); };
+      o.levelWidth = function () { return p.levelWidth; };
+      o.minNodeSpacing = p.minNodeSpacing; o.spacingFactor = p.spacingFactor;
+    } else if (algo === "breadthfirst") {
+      o.directed = p.directed; o.circle = p.circle; o.spacingFactor = p.spacingFactor;
+    } else if (algo === "grid") {
+      o.spacingFactor = p.spacingFactor; o.avoidOverlap = p.avoidOverlap; o.condense = p.condense;
+    }
+    return o;
+  }
+
+  // ── Show / hide by kind (replaces the single LOD ladder in the UI) ─────
+  //
+  // An element is visible when its LOD floor is <= inst.lodLevel AND its
+  // category is enabled in inst.show. Ticking a category raises lodLevel to
+  // that category's introduction level, so predicate-level `hide_at_level`
+  // policies keep working; the L0-L6 levels survive as presets.
+  var _SHOW_INTRO = { classes: 0, hierarchy: 1, rdfType: 1, instances: 2, objectProps: 2, annotations: 2,
+                      restrictions: 3, shacl: 3, dataProps: 4, inferred: 6 };
+  var _SHOW_ROWS = [
+    ["classes", "Classes"], ["hierarchy", "Hierarchy (subClassOf)"], ["instances", "Instances"],
+    ["objectProps", "Object properties"], ["rdfType", "rdf:type edges"], ["annotations", "Annotation properties"],
+    ["dataProps", "Data properties & literals"], ["restrictions", "OWL restrictions"],
+    ["shacl", "SHACL constraints"], ["inferred", "Inferred triples"]
+  ];
+  var _SHOW_PRESETS = [[0, "Classes"], [1, "+ Hierarchy"], [2, "+ Instances"], [3, "+ Axioms"],
+                       [4, "+ Literals"], [5, "No inferred"], [6, "Everything"]];
+
+  function _showMaskFor(level) {
+    var m = {};
+    for (var k in _SHOW_INTRO) if (Object.prototype.hasOwnProperty.call(_SHOW_INTRO, k)) m[k] = _SHOW_INTRO[k] <= level;
+    return m;
+  }
+  function _showCat(d, isEdge) {
+    if (!d) return null;
+    if (isEdge) {
+      if (d.clusterManaged) return null;
+      if (d.inferred || d._inferred || d.edgeType === "inferred") return "inferred";
+      switch (d.edgeType) {
+        case "subclass": return "hierarchy";
+        case "rdf-type": return "rdfType";
+        case "data-property": return "dataProps";
+        case "annotation-property": return "annotations";
+        case "owl-restriction": return "restrictions";
+        case "shacl-constraint": case "recommended-constraint": return "shacl";
+        default: return "objectProps";
+      }
+    }
+    if (d.isSuperNode || d.type === "SuperNode" || d.isClusterHull || d.type === "ClusterHull" || d.isCategoryBox) return null;
+    if (d.inferred || d._inferred) return "inferred";
+    if (d.type === "Class") return "classes";
+    if (d.type === "Literal") return "dataProps";
+    return "instances";
+  }
+  function _passesShow(inst, d, isEdge) {
+    var s = inst && inst.show;
+    if (!s) return true;
+    var c = _showCat(d, isEdge);
+    return !c || s[c] !== false;
+  }
+  function _passesShowJson(inst, json) {
+    var d = (json && json.data) || {};
+    return _passesShow(inst, d, (json.group === "edges") || !!(d.source && d.target));
+  }
+  // How many elements of each kind exist, visible or not (live graph, LOD
+  // attic, and the interiors of collapsed clusters).
+  function _showCounts(inst) {
+    // Edges are what a row means when the kind has any ("589 object
+    // properties", "7,778 literal values"); nodes otherwise (classes,
+    // instances). Counting both double-counted every literal.
+    var seen = {}, nodes = {}, edges = {};
+    function add(d, isEdge) {
+      if (!d || d.id == null || seen[d.id]) return;
+      seen[d.id] = true;
+      var k = _showCat(d, isEdge);
+      if (k) { var m = isEdge ? edges : nodes; m[k] = (m[k] || 0) + 1; }
+    }
+    function addJson(j) { if (j && j.data) add(j.data, j.group === "edges" || !!(j.data.source && j.data.target)); }
+    if (inst.cy) inst.cy.elements().forEach(function (e) { add(e.data(), e.isEdge()); });
+    if (inst.attic && inst.attic.forEach) inst.attic.forEach(addJson);
+    if (inst.sideStore) Object.keys(inst.sideStore).forEach(function (cid) {
+      var s = inst.sideStore[cid] || {};
+      (s.nodes || []).forEach(addJson); (s.edges || []).forEach(addJson);
+    });
+    (inst._origEdges || []).forEach(addJson);
+    var c = {};
+    Object.keys(_SHOW_INTRO).forEach(function (k) { var n = edges[k] || nodes[k]; if (n) c[k] = n; });
+    return c;
+  }
+
+  // ── View state ─────────────────────────────────────────────────────────
+  //
+  // A view is the recipe that produced the picture: what is shown, which
+  // layout with which settings, the nodes the user dragged ("pinned"),
+  // folded/unfolded subtrees, the namespace grouping, the style preset and
+  // the viewport. It is remembered per page + graph + ontology fingerprint
+  // in localStorage and can be downloaded / uploaded as JSON.
+  var _VIEW_PREFIX = "ontoink.view.";
+
+  function _viewDefaults(inst) {
+    var data = (inst && inst.data) || {};
+    var nodes = data.nodes || [], nonLit = 0;
+    nodes.forEach(function (n) { if (!(n && n.data && n.data.type === "Literal")) nonLit++; });
+    var big = nodes.length >= BIG_GRAPH_NODES;
+    var plan = { big: big, level: 6, algo: "dagre", group: true, splash: false };
+    if (big) {
+      plan.algo = "stratified";
+      // Group-by-namespace hides the hierarchy behind hexagons; Stratified
+      // folds subtrees semantically instead. Build-time clusters (an
+      // author opted in) still win.
+      plan.group = !!((data.clusters && data.clusters.length) || (inst && inst.sideStore && Object.keys(inst.sideStore).length));
+      // Literal-heavy but otherwise modest (TaDiRAH: 7,778 of 7,992 nodes
+      // are literals): open on everything except literals. Genuinely big
+      // graphs keep the metrics splash and start from classes only.
+      if (nonLit < BIG_GRAPH_NODES) plan.level = 3;
+      else { plan.level = 0; plan.splash = data.metrics_splash !== false; }
+    }
+    if (data.lod_default != null && isFinite(data.lod_default)) plan.level = Math.max(0, Math.min(6, data.lod_default | 0));
+    if (data.layoutDefault && _LAYOUT_SPECS[data.layoutDefault]) plan.algo = data.layoutDefault;
+    return plan;
+  }
+
+  function _makeView(plan, raw) {
+    raw = (raw && typeof raw === "object") ? raw : {};
+    var level = (raw.level != null && isFinite(raw.level)) ? Math.max(0, Math.min(6, raw.level | 0)) : plan.level;
+    var show = _showMaskFor(level);
+    if (raw.show && typeof raw.show === "object") {
+      for (var k in show) if (typeof raw.show[k] === "boolean") show[k] = raw.show[k];
+    }
+    for (var c in show) if (show[c] && _SHOW_INTRO[c] > level) level = _SHOW_INTRO[c];
+    var rl = (raw.layout && typeof raw.layout === "object") ? raw.layout : {};
+    var params = {};
+    for (var a in _LAYOUT_SPECS) params[a] = _coerceLayoutParams(a, rl.params && rl.params[a]);
+    // Pins are coordinates in one layout's space, so they are kept per
+    // layout: a node dragged in Dagre means nothing to Stratified.
+    // `pinned` (the current layout's pins) is also accepted on its own.
+    var algoNow = _LAYOUT_SPECS[rl.algorithm] ? rl.algorithm : plan.algo;
+    function pinMap(src) {
+      var out = {};
+      if (src && typeof src === "object") {
+        for (var pid in src) {
+          var pp = src[pid];
+          if (pp && isFinite(pp[0]) && isFinite(pp[1])) out[pid] = [+pp[0], +pp[1]];
+        }
+      }
+      return out;
+    }
+    var pins = {};
+    if (raw.pinnedByLayout && typeof raw.pinnedByLayout === "object") {
+      for (var la in raw.pinnedByLayout) if (_LAYOUT_SPECS[la]) pins[la] = pinMap(raw.pinnedByLayout[la]);
+    }
+    var cur = pinMap(raw.pinned);
+    if (Object.keys(cur).length) pins[algoNow] = cur;
+    function ids(x) { return Array.isArray(x) ? x.filter(function (s) { return typeof s === "string"; }) : []; }
+    var vp = null;
+    if (raw.viewport && raw.viewport.zoom > 0 && raw.viewport.pan && isFinite(raw.viewport.pan.x) && isFinite(raw.viewport.pan.y)) {
+      vp = { zoom: +raw.viewport.zoom, pan: { x: +raw.viewport.pan.x, y: +raw.viewport.pan.y } };
+    }
+    return {
+      level: level, show: show,
+      group: (typeof raw.group === "boolean") ? raw.group : plan.group,
+      style: (typeof raw.style === "string") ? raw.style.toLowerCase() : null,
+      layout: { algorithm: algoNow, params: params },
+      pins: pins, folded: ids(raw.folded), unfolded: ids(raw.unfolded), satFolded: ids(raw.satFolded),
+      manualFolds: raw.manualFolds === true, viewport: vp
+    };
+  }
+
+  // Pins of the layout in use (created on first use).
+  function _pins(v) {
+    if (!v.pins) v.pins = {};
+    var a = v.layout.algorithm;
+    return v.pins[a] || (v.pins[a] = {});
+  }
+
+  // The view of an instance, created on first use with the defaults.
+  function _view(inst) {
+    if (!inst.view) inst.view = _makeView(_viewDefaults(inst), null);
+    return inst.view;
+  }
+
+  function _viewFingerprint(inst) {
+    var d = inst.data || {};
+    return _ttlHash(d.rawTtl || inst.originalTtl || "") + "-" + ((d.nodes || []).length);
+  }
+  function _viewKeyFor(id, inst) {
+    var page = "";
+    try { page = window.location.pathname || ""; } catch (e) {}
+    return _VIEW_PREFIX + _ttlHash(page + "|" + id) + "." + _viewFingerprint(inst);
+  }
+  function _viewStored(id, inst) {
+    try {
+      var raw = window.localStorage && window.localStorage.getItem(_viewKeyFor(id, inst));
+      if (raw) {
+        var v = JSON.parse(raw);
+        if (v && v.ontoink_view === 1) return v;
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  function _viewSnapshot(id) {
+    var inst = instances[id], v = _view(inst), cy = inst.cy;
+    var vp = null;
+    try { vp = { zoom: +cy.zoom().toFixed(5), pan: { x: Math.round(cy.pan().x), y: Math.round(cy.pan().y) } }; } catch (e) {}
+    var meta = (inst.data && inst.data.ontologyMetadata) || {};
+    return {
+      ontoink_view: 1,
+      saved: new Date().toISOString(),
+      ontology: { fingerprint: _viewFingerprint(inst), nodes: ((inst.data && inst.data.nodes) || []).length,
+                  title: meta.title || meta.label || "" },
+      level: inst.lodLevel, show: Object.assign({}, inst.show || v.show),
+      group: inst.showSuperNodes !== false,
+      style: inst.stylePreset || "ontoink",
+      layout: { algorithm: v.layout.algorithm, params: JSON.parse(JSON.stringify(v.layout.params)) },
+      pinned: Object.assign({}, _pins(v)), pinnedByLayout: JSON.parse(JSON.stringify(v.pins || {})),
+      folded: v.folded.slice(), unfolded: v.unfolded.slice(),
+      satFolded: (v.satFolded || []).slice(), manualFolds: !!v.manualFolds,
+      viewport: vp
+    };
+  }
+
+  // Recipe changes (layout, settings, what is shown, pins, folds) are
+  // written at once, so a refresh right after a change cannot lose it; pan
+  // and zoom only schedule a write. Pending writes are flushed on pagehide.
+  function _saveViewNow(id) {
+    var inst = instances[id];
+    if (!inst || !inst._viewKey || inst._booting) return;
+    clearTimeout(inst._viewSaveT); inst._viewSaveT = null;
+    try { window.localStorage.setItem(inst._viewKey, JSON.stringify(_viewSnapshot(id))); } catch (e) {}
+  }
+  function _saveViewSoon(id) {
+    var inst = instances[id];
+    if (!inst || !inst._viewKey || inst._booting) return;
+    clearTimeout(inst._viewSaveT);
+    inst._viewSaveT = setTimeout(function () { _saveViewNow(id); }, 400);
+  }
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("pagehide", function () {
+      Object.keys(instances).forEach(function (k) { if (instances[k] && instances[k]._viewSaveT) _saveViewNow(k); });
+    });
+  }
+
+  // ── Running layouts ────────────────────────────────────────────────────
+
+  // Is this element on screen? Reads the style directly: cytoscape's
+  // ele.visible() keeps answering "hidden" for an element whose display:none
+  // class was just removed (until the next full style pass), which made
+  // every layout after a fold skip most of the graph.
+  function _shown(ele) {
+    if (!ele || !ele.length || ele.removed()) return false;
+    if (ele.isEdge()) return ele.style("display") !== "none" && _shown(ele.source()) && _shown(ele.target());
+    if (ele.style("display") === "none" || ele.style("visibility") === "hidden") return false;
+    var p = ele.parent();
+    return !p.length || _shown(p);
+  }
+  function _shownEles(cy) { return cy.elements().filter(function (e) { return _shown(e); }); }
+
+  // Lower the zoom floor whenever a drawing is too big for it, so Fit can
+  // always reach every node (issue #7: minZoom 0.05 left most of a 1.4 Mpx
+  // wide drawing permanently off-screen).
+  function _ensureFitZoom(cy) {
+    if (!cy) return;
+    try {
+      var eles = _shownEles(cy);
+      if (!eles.length) return;
+      var bb = eles.boundingBox(), w = cy.width(), h = cy.height();
+      if (!(bb.w > 0 && bb.h > 0 && w > 0 && h > 0)) return;
+      var need = Math.min((w - 60) / bb.w, (h - 60) / bb.h);
+      if (need < cy.minZoom()) cy.minZoom(Math.max(1e-4, need * 0.9));
+    } catch (e) {}
+  }
+
+  function _clearFolds(cy) {
+    cy.batch(function () {
+      cy.elements(".oi-folded").removeClass("oi-folded");
+      cy.nodes(".oi-tile").forEach(function (n) { n.removeClass("oi-tile oi-fold-tile"); n.removeData("oiTileLabel"); });
+    });
+  }
+
+  function _applyPins(inst) {
+    var pins = inst.view ? _pins(inst.view) : {}, cy = inst.cy;
+    cy.batch(function () {
+      Object.keys(pins).forEach(function (k) {
+        var n = cy.getElementById(k);
+        if (n.length && !n.isParent() && !n.hasClass("oi-folded")) n.position({ x: pins[k][0], y: pins[k][1] });
+      });
+    });
+  }
+
+  function _afterLayout(id, o) {
+    var inst = instances[id]; if (!inst || !inst.cy) return;
+    var cy = inst.cy;
+    _applyPins(inst);
+    _ensureFitZoom(cy);
+    var vis = _shownEles(cy);
+    if (o.viewport) {
+      cy.viewport({ zoom: Math.max(cy.minZoom(), o.viewport.zoom), pan: o.viewport.pan });
+    } else if (o.fit !== false && vis.length) {
+      if (o.animate && vis.length < 1500) cy.animate({ fit: { eles: vis, padding: 30 } }, { duration: 300 });
+      else cy.fit(vis, 30);
+    } else if (o.center) {
+      var cn = cy.getElementById(o.center);
+      if (cn.length) cy.animate({ center: { eles: cn } }, { duration: 300 });
+    }
+    _refreshPop(id, "layout");
+    _saveViewSoon(id);
+    if (typeof o.done === "function") { try { o.done(); } catch (e) {} }
+  }
+
+  // Run the instance's current layout on what is visible right now.
+  //   o.fit      fit the result to the canvas (default true)
+  //   o.animate  animate the move (skipped on big graphs)
+  //   o.keepRow  Stratified only: reuse the last row width so a fold/unfold
+  //              changes the picture as little as possible
+  function _runLayout(id, o) {
+    var inst = instances[id]; if (!inst || !inst.cy || inst._booting) return;
+    o = o || {};
+    var cy = inst.cy, v = _view(inst), algo = v.layout.algorithm;
+    var params = v.layout.params[algo] || _coerceLayoutParams(algo, null);
+    var animate = !!o.animate && cy.nodes().length <= 1500;
+    if (algo === "stratified") {
+      _runStratified(id, params, { animate: animate, keepRow: !!o.keepRow, fit: o.fit, center: o.center, viewport: o.viewport, done: o.done, stepOpen: o.stepOpen });
+      return;
+    }
+    _clearFolds(cy);
+    var lo = _cyLayoutOptions(algo, params);
+    lo.animate = animate && algo !== "dagre";
+    lo.animationDuration = 400;
+    lo.fit = false;
+    lo.padding = 30;
+    var lay = cy.layout(lo);
+    lay.one("layoutstop", function () { _afterLayout(id, { fit: o.fit, animate: animate, center: o.center, viewport: o.viewport, done: o.done }); });
+    lay.run();
+  }
+
+  function _runLayoutSoon(id, o) {
+    var inst = instances[id]; if (!inst) return;
+    clearTimeout(inst._layoutT);
+    inst._layoutT = setTimeout(function () { _runLayout(id, o); }, 220);
+  }
+
+  // ── Stratified Blocks: cytoscape adapter ──────────────────────────────
+
+  var _RDFS_SUBCLASS = "http://www.w3.org/2000/01/rdf-schema#subClassOf";
+
+  // "rdfs:subClassOf, ^skos:narrower" -> { iri: "up" | "down" }.
+  // "up" = the object is the parent; "down" = the subject is.
+  function _parseHierSpec(text, inst) {
+    var out = {}, pf = (inst && inst.data && (inst.data.namespaces || inst.data.prefixes)) || {};
+    String(text || "").split(/[\s,;]+/).forEach(function (tok) {
+      if (!tok) return;
+      var down = tok.charAt(0) === "^";
+      if (down) tok = tok.slice(1);
+      var iri = tok;
+      if (tok.charAt(0) === "<" && tok.charAt(tok.length - 1) === ">") iri = tok.slice(1, -1);
+      else if (!/^[a-z][a-z0-9+.\-]*:\/\//i.test(tok)) {
+        var i = tok.indexOf(":");
+        if (i >= 0) {
+          var p = tok.slice(0, i), ns = pf[p] || _BUILTIN_PREFIXES[p];
+          if (ns) iri = ns + tok.slice(i + 1);
+        }
+      }
+      out[iri] = down ? "down" : "up";
+    });
+    return out;
+  }
+
+  function _sbBand(n) {
+    var d = n.data();
+    if (d.type === "Class") return "T";
+    if (d.isSuperNode || d.type === "SuperNode") {
+      var tb = d.typeBreakdown || {}, cls = tb.Class || 0, rest = 0;
+      for (var k in tb) if (k !== "Class" && k.indexOf("e_") !== 0) rest += tb[k] || 0;
+      return cls > rest ? "T" : "A";
+    }
+    if (n.isParent()) {
+      var ds = n.descendants(), c = 0;
+      ds.forEach(function (x) { if (x.data("type") === "Class") c++; });
+      return c * 2 > ds.length ? "T" : "A";
+    }
+    return "A";
+  }
+
+  // Rendered label size, so the readability floor can be stated in pixels.
+  function _sbFontPx(cy) {
+    var sizes = [];
+    cy.nodes().slice(0, 60).forEach(function (n) {
+      var f = parseFloat(n.style("font-size"));
+      if (f > 0) sizes.push(f);
+    });
+    if (!sizes.length) return 12;
+    sizes.sort(function (a, b) { return a - b; });
+    return sizes[Math.floor(sizes.length / 2)];
+  }
+
+  // Lay out one level of nodes; compound parents (cluster hulls, category
+  // boxes) are laid out recursively and enter their level as one sized box.
+  function _sbArrange(cy, levelNodes, hspec, sbOpts, depth) {
+    var CP = 22, CH = 24, idSet = {}, compounds = {};
+    levelNodes.forEach(function (n) { idSet[n.id()] = true; });
+    levelNodes.forEach(function (n) {
+      if (!n.isParent() || depth > 6) return;
+      var inner = n.children().filter(function (k) { return _shown(k); });
+      if (inner.length) compounds[n.id()] = _sbArrange(cy, inner, hspec,
+        Object.assign({}, sbOpts, { minScale: 0, folded: [], unfolded: [], rowWidth: 0 }), depth + 1);
+    });
+    function lift(node) {
+      for (var x = node, g = 0; x && x.length && g < 24; g++) {
+        if (idSet[x.id()]) return x.id();
+        x = x.parent();
+      }
+      return null;
+    }
+    // The layout packs label-inclusive boxes; a node whose label sits below
+    // or beside its shape has its position off the box centre by `off`.
+    var off = {};
+    var nodes = levelNodes.map(function (n) {
+      var d = n.data(), c = compounds[n.id()], w, h;
+      if (c) { w = c.width + 2 * CP; h = c.height + 2 * CP + CH; }
+      else {
+        var bb = n.boundingBox({ includeLabels: true, includeOverlays: false }), p = n.position();
+        w = bb.w; h = bb.h;
+        off[n.id()] = { x: p.x - (bb.x1 + bb.x2) / 2, y: p.y - (bb.y1 + bb.y2) / 2 };
+      }
+      return { id: n.id(), w: w, h: h, band: _sbBand(n), label: d.label || n.id(),
+               kind: d.type === "Literal" ? "literal" : "" };
+    });
+    var hier = [], types = [], links = [];
+    cy.edges().forEach(function (e) {
+      if (!_shown(e)) return;
+      var s = lift(e.source()), t = lift(e.target());
+      if (!s || !t || s === t) return;
+      var d = e.data();
+      if (d.edgeType === "rdf-type") { types.push([s, t]); return; }
+      if (d.edgeType !== "inferred" && !d.inferred && !d.clusterManaged) {
+        var iri = d.iri || d.predicate || (d.edgeType === "subclass" ? _RDFS_SUBCLASS : "");
+        var dir = hspec[iri];
+        if (dir === "up") { hier.push([s, t]); return; }
+        if (dir === "down") { hier.push([t, s]); return; }
+      }
+      links.push([s, t]);
+    });
+    var res = _sbLayout({ nodes: nodes, hier: hier, types: types, links: links }, sbOpts);
+    var pos = {}, hidden = res.hidden.slice();
+    Object.keys(res.positions).forEach(function (k) {
+      var q = res.positions[k], o = off[k];
+      pos[k] = o ? { x: q.x + o.x, y: q.y + o.y } : q;
+    });
+    Object.keys(compounds).forEach(function (cid) {
+      var c = compounds[cid], p = res.positions[cid];
+      if (!p) { hidden.push.apply(hidden, Object.keys(c.positions)); return; }
+      var ox = p.x - c.width / 2, oy = p.y - (c.height + 2 * CP + CH) / 2 + CP + CH;
+      Object.keys(c.positions).forEach(function (k) { pos[k] = { x: c.positions[k].x + ox, y: c.positions[k].y + oy }; });
+    });
+    return { positions: pos, hidden: hidden, folded: res.folded, fullyFolded: res.fullyFolded, satFolded: res.satFolded,
+             tiles: res.tiles, rowWidth: res.rowWidth, width: res.width, height: res.height, scale: res.scale };
+  }
+
+  function _runStratified(id, params, o) {
+    var inst = instances[id], cy = inst.cy, v = _view(inst);
+    _clearFolds(cy);
+    var font = _sbFontPx(cy);
+    var sbOpts = {
+      viewport: { w: cy.width(), h: cy.height() },
+      aspect: params.aspect === "fit" ? 0 : (parseFloat(params.aspect) || 0),
+      nodeGap: params.nodeGap, levelGap: params.levelGap, bandGap: params.bandGap,
+      maxCols: params.maxCols, instances: params.instances,
+      // After the reader opened or folded a tile by hand, their folds are
+      // the picture: no budget, nothing else re-folds (v.manualFolds).
+      minScale: (params.floor > 0 && !v.manualFolds) ? params.floor / font : 0,
+      unfolded: v.unfolded, folded: v.folded, satFolded: v.satFolded || [], stepOpen: o.stepOpen || [],
+      rowWidth: (o.keepRow && inst._sbRowWidth) ? inst._sbRowWidth : 0,
+      // Room a tile needs before it is measured: its second line
+      // ("▸ 3 subclasses · 15 instances") is ~30 characters.
+      tileMinW: Math.round(font * 15), tileExtraH: Math.round(font * 1.6)
+    };
+    var top = cy.nodes().orphans().filter(function (n) { return _shown(n); });
+    var hspec = _parseHierSpec(params.hierarchy, inst);
+    var res = _sbArrange(cy, top, hspec, sbOpts, 0);
+    function markTiles(r) {
+      cy.batch(function () {
+        Object.keys(r.tiles).forEach(function (tid) {
+          var n = cy.getElementById(tid); if (!n.length) return;
+          var t = r.tiles[tid], parts = [], isFold = r.folded.indexOf(tid) >= 0;
+          if (t.classes) parts.push(t.classes + (t.classes === 1 ? " subclass" : " subclasses"));
+          if (t.instances) parts.push(t.instances + (t.instances === 1 ? " instance" : " instances"));
+          if (t.narrower) parts.push(t.narrower + " narrower");
+          if (t.values) parts.push(t.values + (t.values === 1 ? " value" : " values"));
+          if (t.linked) parts.push(t.linked + " linked");
+          n.data("oiTileLabel", (n.data("label") || tid) + "\n" + (isFold ? "▸ " : "") + parts.join(" · "));
+          n.addClass(isFold ? "oi-tile oi-fold-tile" : "oi-tile");
+        });
+      });
+    }
+    if (Object.keys(res.tiles).length) {
+      // A tile's two-line label makes it bigger than the box the first pass
+      // reserved for it. Label the tiles, measure them, and lay out again
+      // with the same folds and row width, so tiles cannot overlap.
+      markTiles(res);
+      var again = _sbArrange(cy, top, hspec, Object.assign({}, sbOpts, {
+        // Same folds; the row width is searched again for the measured
+        // tile sizes unless the caller is keeping it stable (open / fold).
+        minScale: 0, folded: res.fullyFolded, satFolded: res.satFolded, unfolded: [], stepOpen: [], rowWidth: sbOpts.rowWidth,
+        tileMinW: 1, tileExtraH: 0
+      }), 0);
+      if (again.folded.length === res.folded.length) res = again;
+    }
+    inst._sbRowWidth = res.rowWidth;
+    inst._sbLastFull = res.fullyFolded; inst._sbLastSat = res.satFolded;
+    if (v.manualFolds) { v.folded = res.fullyFolded.slice(); v.satFolded = res.satFolded.slice(); }
+    inst._sbLast = { scale: res.scale, width: res.width, height: res.height,
+                     shown: Object.keys(res.positions).length, folded: res.folded.length, hidden: res.hidden.length };
+    cy.batch(function () {
+      res.hidden.forEach(function (hid) {
+        var n = cy.getElementById(hid);
+        if (n.length) { n.addClass("oi-folded"); n.descendants().addClass("oi-folded"); }
+      });
+    });
+    markTiles(res);
+    var pins = _pins(v), pos = res.positions;
+    var targets = cy.nodes().filter(function (n) { return !n.isParent() && !n.hasClass("oi-folded") && (pos[n.id()] || pins[n.id()]); });
+    var lay = targets.layout({
+      name: "preset",
+      positions: function (n) {
+        var pp = pins[n.id()];
+        return pp ? { x: pp[0], y: pp[1] } : (pos[n.id()] || n.position());
+      },
+      animate: !!o.animate && targets.length <= 1500, animationDuration: 350,
+      fit: false, padding: 30
+    });
+    lay.one("layoutstop", function () { _afterLayout(id, o); });
+    lay.run();
+  }
+
+  // ── Folding (Stratified tiles) ─────────────────────────────────────────
+  function _without(list, x) { return (list || []).filter(function (y) { return y !== x; }); }
+  // Opening or folding a tile by hand freezes the current folds (manual
+  // mode) so only that tile changes; the row width is kept for the same
+  // reason. Show changes and setting changes return to the automatic budget.
+  function unfoldNode(id, nodeId) {
+    var inst = instances[id]; if (!inst) return;
+    var v = _view(inst);
+    v.manualFolds = true;
+    v.folded = _without(inst._sbLastFull || v.folded, nodeId);
+    v.satFolded = _without(inst._sbLastSat || v.satFolded, nodeId);
+    if (v.unfolded.indexOf(nodeId) < 0) v.unfolded.push(nodeId);
+    _saveViewNow(id);
+    _runLayout(id, { fit: false, animate: true, keepRow: true, center: nodeId, stepOpen: [nodeId] });
+  }
+  function foldNode(id, nodeId) {
+    var inst = instances[id]; if (!inst) return;
+    var v = _view(inst);
+    v.manualFolds = true;
+    v.unfolded = _without(v.unfolded, nodeId);
+    v.folded = _without(inst._sbLastFull || v.folded, nodeId).concat([nodeId]);
+    v.satFolded = _without(inst._sbLastSat || v.satFolded, nodeId);
+    _saveViewNow(id);
+    _runLayout(id, { fit: false, animate: true, keepRow: true, center: nodeId });
+  }
+  function _resetFolds(v) { v.folded = []; v.unfolded = []; v.satFolded = []; v.manualFolds = false; }
+
+  // ── Public verbs behind the controls ───────────────────────────────────
 
   function changeLayout(id, layoutName) {
     var inst = instances[id]; if (!inst) return;
-    var opts = { name: layoutName, animate: true, animationDuration: 400, fit: true, padding: 30 };
-    if (layoutName === "dagre") { opts.rankDir = "BT"; opts.nodeSep = 60; opts.rankSep = 80; opts.animate = false; }
-    if (layoutName === "cose") { opts.nodeRepulsion = function() { return 8000; }; opts.idealEdgeLength = function() { return 80; }; }
-    if (layoutName === "concentric") { opts.concentric = function(n) { return n.degree(); }; opts.levelWidth = function() { return 2; }; }
-    inst.cy.layout(opts).run();
+    if (!_LAYOUT_SPECS[layoutName]) layoutName = "dagre";
+    _view(inst).layout.algorithm = layoutName;
+    _syncViewControls(id);
+    _runLayout(id, { fit: true, animate: true });
     // Re-render legend & namespace overlays so they reflect the current graph state
     var c = document.getElementById(id);
     if (c && inst.data) { buildLegendOverlay(c, inst.data); buildNsOverlay(c, inst.data); }
+    _refreshPop(id, "layout");
+    _saveViewNow(id);
   }
+
+  function setLayoutParam(id, key, value) {
+    var inst = instances[id]; if (!inst) return;
+    var v = _view(inst), algo = v.layout.algorithm, cur = Object.assign({}, v.layout.params[algo]);
+    cur[key] = value;
+    v.layout.params[algo] = _coerceLayoutParams(algo, cur);
+    if (algo === "stratified") _resetFolds(v);
+    _saveViewNow(id);
+    _runLayoutSoon(id, { fit: true, animate: true });
+  }
+
+  function resetLayoutParams(id) {
+    var inst = instances[id]; if (!inst) return;
+    var v = _view(inst), algo = v.layout.algorithm;
+    v.layout.params[algo] = _coerceLayoutParams(algo, null);
+    if (algo === "stratified") _resetFolds(v);
+    _refreshPop(id, "layout", true);
+    _saveViewNow(id);
+    _runLayout(id, { fit: true, animate: true });
+  }
+
+  function _afterShowChange(id) {
+    var inst = instances[id]; if (!inst) return;
+    var v = _view(inst);
+    v.show = Object.assign({}, inst.show); v.level = inst.lodLevel;
+    _resetFolds(v);
+    _updateShowButton(id);
+    _saveViewNow(id);
+    _runLayout(id, { fit: true, animate: true });
+  }
+
+  function toggleShow(id, cat, on) {
+    var inst = instances[id]; if (!inst || !Object.prototype.hasOwnProperty.call(_SHOW_INTRO, cat)) return;
+    if (!inst.show) inst.show = _showMaskFor(inst.lodLevel);
+    inst.show[cat] = !!on;
+    if (on && _SHOW_INTRO[cat] > inst.lodLevel) inst.lodLevel = _SHOW_INTRO[cat];
+    setLodLevel(id, inst.lodLevel);
+    _afterShowChange(id);
+  }
+
+  function applyShowPreset(id, level) {
+    var inst = instances[id]; if (!inst) return;
+    level = Math.max(0, Math.min(6, parseInt(level, 10) || 0));
+    inst.show = _showMaskFor(level);
+    setLodLevel(id, level);
+    _afterShowChange(id);
+    _refreshPop(id, "show", true);
+  }
+
+  function _pinNodes(id, nodes) {
+    var inst = instances[id]; if (!inst || !nodes) return;
+    var v = _view(inst), pins = _pins(v);
+    nodes.forEach(function (n) {
+      var list = n.isParent() ? n.descendants().filter(function (x) { return !x.isParent(); }) : [n];
+      list.forEach(function (x) { var p = x.position(); pins[x.id()] = [Math.round(p.x), Math.round(p.y)]; });
+    });
+    _saveViewNow(id);
+  }
+
+  // Apply a whole view (uploaded file, fence default, reset).
+  function _applyView(id, raw, o) {
+    var inst = instances[id]; if (!inst || !inst.cy) return;
+    o = o || {};
+    var nv = _makeView(_viewDefaults(inst), raw);
+    inst._booting = true;
+    try {
+      if (nv.style && nv.style !== (inst.stylePreset || "ontoink") && (nv.style === "ontoink" || _STYLE_PRESETS[nv.style])) {
+        applyStylePreset(id, nv.style);
+      }
+      if ((nv.group !== false) !== (inst.showSuperNodes !== false)) toggleSuperNodes(id, nv.group !== false);
+      inst.show = Object.assign({}, nv.show);
+      setLodLevel(id, nv.level);
+      inst.view = nv;
+    } finally {
+      inst._booting = false;
+    }
+    _syncViewControls(id);
+    _runLayout(id, { fit: !nv.viewport, viewport: o.keepViewport === false ? null : nv.viewport });
+  }
+
+  function saveView(id) {
+    var inst = instances[id]; if (!inst || !inst.cy) return null;
+    var snap = _viewSnapshot(id);
+    var base = (snap.ontology.title || id).toString().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "ontoink";
+    var name = base + ".ontoink-view.json";
+    try {
+      var blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" });
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+      _ctxToast(id, "View saved as " + name);
+    } catch (e) { _ctxToast(id, "Could not save the view file"); }
+    return snap;
+  }
+
+  // Accepts a File/Blob (from the Load view button), a JSON string or an
+  // already-parsed object. Returns a promise of true/false.
+  function loadView(id, src) {
+    function apply(obj) {
+      var inst = instances[id]; if (!inst) return false;
+      if (!obj || obj.ontoink_view !== 1) { _ctxToast(id, "That file is not an OntoInk view"); return false; }
+      var fp = _viewFingerprint(inst);
+      var other = obj.ontology && obj.ontology.fingerprint && obj.ontology.fingerprint !== fp;
+      _applyView(id, obj);
+      if (other) {
+        var matched = 0;
+        Object.keys(obj.pinned || {}).forEach(function (k) { if (inst.cy.getElementById(k).length) matched++; });
+        _ctxToast(id, "View loaded. It was saved for a different version of this ontology (" + matched + " of " +
+                      Object.keys(obj.pinned || {}).length + " pinned nodes matched).");
+      } else {
+        _ctxToast(id, "View loaded");
+      }
+      _saveViewSoon(id);
+      return true;
+    }
+    return new Promise(function (resolve) {
+      if (src && typeof src === "object" && typeof src.size === "number" && typeof FileReader !== "undefined") {
+        var fr = new FileReader();
+        fr.onload = function () {
+          var obj = null;
+          try { obj = JSON.parse(String(fr.result || "")); } catch (e) {}
+          resolve(apply(obj));
+        };
+        fr.onerror = function () { _ctxToast(id, "Could not read that file"); resolve(false); };
+        fr.readAsText(src);
+        return;
+      }
+      var parsed = src;
+      if (typeof src === "string") { try { parsed = JSON.parse(src); } catch (e) { parsed = null; } }
+      resolve(apply(parsed));
+    });
+  }
+
+  function resetView(id) {
+    var inst = instances[id]; if (!inst) return;
+    try { if (inst._viewKey) window.localStorage.removeItem(inst._viewKey); } catch (e) {}
+    inst.cy.minZoom(0.05);
+    _applyView(id, (inst.data && inst.data.viewDefault) || null, { keepViewport: false });
+    // the snapshot written by _applyView's layout is the defaults again;
+    // drop it so the next visit starts clean too
+    clearTimeout(inst._viewSaveT);
+    try { if (inst._viewKey) window.localStorage.removeItem(inst._viewKey); } catch (e) {}
+    _ctxToast(id, "View reset to the defaults");
+  }
+
+  function getView(id) { return instances[id] ? _viewSnapshot(id) : null; }
+
+  // ── Boot: decide the first view, then lay out only what is visible ─────
+  //
+  // Called by every render path BEFORE clustering and LOD, so the expensive
+  // first layout runs once, on the visible subgraph (issue #7: it used to
+  // run on all 7,992 TaDiRAH nodes, 7,778 of them literals about to be
+  // hidden).
+  function _bootView(id) {
+    var inst = instances[id]; if (!inst) return null;
+    var plan = _viewDefaults(inst);
+    inst._viewKey = _viewKeyFor(id, inst);
+    var saved = _viewStored(id, inst);
+    var raw = saved || (inst.data && inst.data.viewDefault) || null;
+    inst.view = _makeView(plan, raw);
+    inst.show = Object.assign({}, inst.view.show);
+    inst.lodLevel = inst.view.level;
+    // Build-time clusters arrive as super-nodes already; they must survive
+    // the first LOD sweep and are flattened in _finishBoot if the view says so.
+    inst.showSuperNodes = inst.view.group !== false || !!(inst.sideStore && Object.keys(inst.sideStore).length);
+    inst._booting = true;
+    return { plan: plan, saved: saved, raw: raw };
+  }
+
+  function _finishBoot(id, boot) {
+    var inst = instances[id]; if (!inst || !inst.cy) return;
+    var v = inst.view;
+    // Build-time clusters arrive collapsed; honour a view that wants them flat.
+    if (v.group === false && inst.showSuperNodes !== false &&
+        inst.cy.nodes("[?isSuperNode]").length) toggleSuperNodes(id, false);
+    if (v.style && v.style !== "ontoink" && _STYLE_PRESETS[v.style]) applyStylePreset(id, v.style);
+    inst._viewRestored = !!(boot && boot.raw);
+    inst._booting = false;
+    _installViewControls(id);
+    _runLayout(id, { fit: !v.viewport, viewport: (boot && boot.raw) ? v.viewport : null });
+    if (boot && boot.plan.splash && !boot.raw) { try { openMetricsSplash(id); } catch (e) {} }
+  }
+
+  // ── Toolbar controls (Show ▾, ⚙, Save / Load / Reset view) ─────────────
+  //
+  // Injected at runtime instead of being written into each of the eight
+  // toolbar copies (fence.py, _oiEmbedSkeleton, the demo tool pages). The
+  // LOD <select> stays in the DOM, hidden, so code that syncs it still works.
+  function _mkBtn(text, title, cls) {
+    var b = document.createElement("button");
+    b.type = "button"; b.className = "ov-btn" + (cls ? " " + cls : "");
+    b.textContent = text; if (title) b.title = title;
+    return b;
+  }
+
+  function _viewOverlayRules() {
+    return [
+      { selector: "node.oi-folded", style: { "display": "none" } },
+      { selector: "edge.oi-folded", style: { "display": "none" } },
+      { selector: "node.oi-tile", style: {
+        "label": "data(oiTileLabel)", "text-wrap": "wrap", "text-max-width": "220px",
+        "border-width": 3, "border-style": "double", "border-color": "#0891b2"
+      } },
+      { selector: "node.oi-fold-tile", style: { "background-color": "#e0f2fe", "color": "#0e7490", "font-weight": "bold" } }
+    ];
+  }
+  function _ensureViewStyles(cy) {
+    if (!cy || cy.__oiViewStyles) return;
+    cy.__oiViewStyles = true;
+    try {
+      var st = cy.style();
+      _viewOverlayRules().forEach(function (r) { st = st.selector(r.selector).style(r.style); });
+      st.update();
+    } catch (e) {}
+  }
+
+  function _syncViewControls(id) {
+    var inst = instances[id], c = document.getElementById(id); if (!inst || !c) return;
+    var v = _view(inst);
+    c.querySelectorAll(".ov-layout-select").forEach(function (s) { s.value = v.layout.algorithm; });
+    var g = c.querySelector(".ov-super-toggle input"); if (g) g.checked = inst.showSuperNodes !== false;
+    if (inst.stylePreset) {
+      c.querySelectorAll("select.ov-lod-select").forEach(function (s) {
+        if (s.querySelector('option[value="vowl"]')) s.value = inst.stylePreset;
+      });
+    }
+    _updateShowButton(id);
+    _refreshPop(id, "show", true);
+    _refreshPop(id, "layout", true);
+  }
+
+  function _updateShowButton(id) {
+    var inst = instances[id], c = document.getElementById(id); if (!inst || !c) return;
+    var b = c.querySelector(".ov-show-btn"); if (!b) return;
+    var counts = inst._showCountsCache || (inst._showCountsCache = _showCounts(inst));
+    var avail = _SHOW_ROWS.filter(function (r) { return counts[r[0]]; });
+    var on = avail.filter(function (r) { return !inst.show || inst.show[r[0]] !== false; });
+    b.textContent = "Show: " + on.length + " of " + avail.length + " ▾";
+  }
+
+  function _showPopHtml(id) {
+    var inst = instances[id];
+    var counts = inst._showCountsCache || (inst._showCountsCache = _showCounts(inst));
+    var show = inst.show || _showMaskFor(inst.lodLevel), h = '<div class="oi-pop-h">Presets</div><div class="oi-pop-chips">';
+    _SHOW_PRESETS.forEach(function (p) {
+      var m = _showMaskFor(p[0]), same = inst.lodLevel === p[0];
+      for (var k in m) if (m[k] !== (show[k] !== false)) same = false;
+      h += '<button type="button" class="oi-chip' + (same ? " on" : "") + '" data-oi-preset="' + p[0] + '" title="Level ' + p[0] + '">L' + p[0] + " " + esc(p[1]) + "</button>";
+    });
+    h += '</div><div class="oi-pop-h">Show</div>';
+    _SHOW_ROWS.forEach(function (r) {
+      var n = counts[r[0]] || 0;
+      h += '<label class="oi-pop-row' + (n ? "" : " oi-dim") + '"><span><input type="checkbox" data-oi-cat="' + r[0] + '"' +
+           (show[r[0]] !== false ? " checked" : "") + "> " + esc(r[1]) + '</span><span class="oi-n">' + n.toLocaleString() + "</span></label>";
+    });
+    h += '<div class="oi-pop-note">Each change re-runs the layout on what is shown.</div>';
+    return h;
+  }
+
+  function _layoutPopHtml(id) {
+    var inst = instances[id], v = _view(inst), algo = v.layout.algorithm, spec = _LAYOUT_SPECS[algo];
+    var p = v.layout.params[algo], h = '<div class="oi-pop-h">' + esc(spec.label) + " · settings</div>";
+    spec.params.forEach(function (s) {
+      var val = p[s.key], tip = s.title ? ' title="' + esc(s.title) + '"' : "";
+      if (s.type === "select") {
+        h += '<label class="oi-pop-row"' + tip + "><span>" + esc(s.label) + '</span><select data-oi-param="' + s.key + '">';
+        s.options.forEach(function (o) { h += '<option value="' + esc(o[0]) + '"' + (String(val) === o[0] ? " selected" : "") + ">" + esc(o[1]) + "</option>"; });
+        h += "</select></label>";
+      } else if (s.type === "range") {
+        h += '<label class="oi-pop-row"' + tip + "><span>" + esc(s.label) + '</span><span class="oi-range"><input type="range" min="' + s.min +
+             '" max="' + s.max + '" step="' + s.step + '" value="' + val + '" data-oi-param="' + s.key + '"><output>' +
+             esc(_fmtParam(s, val)) + "</output></span></label>";
+      } else if (s.type === "check") {
+        h += '<label class="oi-pop-row"' + tip + "><span>" + esc(s.label) + '</span><input type="checkbox" data-oi-param="' + s.key + '"' + (val ? " checked" : "") + "></label>";
+      } else {
+        h += '<label class="oi-pop-row oi-col"' + tip + "><span>" + esc(s.label) + '</span><input type="text" spellcheck="false" data-oi-param="' + s.key + '" value="' + esc(val) + '"></label>';
+      }
+    });
+    if (algo === "stratified" && inst._sbLast) {
+      var L = inst._sbLast;
+      h += '<div class="oi-pop-note">' + L.shown.toLocaleString() + " shown" + (L.folded ? " · " + L.folded + " folded into tiles (click a tile to open it)" : "") +
+           " · fits the canvas at " + Math.round(L.scale * 100) + "%</div>";
+    }
+    h += '<div class="oi-pop-foot"><button type="button" class="ov-btn" data-oi-act="reset">Reset</button><span class="oi-pop-note">Changes apply as you go</span></div>';
+    return h;
+  }
+  function _fmtParam(s, val) {
+    if (s.zero && +val === 0) return s.zero;
+    return String(val) + (s.unit ? " " + s.unit : "");
+  }
+
+  function _refreshPop(id, kind, rebuild) {
+    var c = document.getElementById(id); if (!c) return;
+    var pop = c.querySelector('.oi-pop[data-kind="' + kind + '"]'); if (!pop) return;
+    // Rebuilding while a slider is being dragged would steal the pointer;
+    // only rebuild on explicit request or when focus is elsewhere.
+    if (!rebuild && pop.contains(document.activeElement)) {
+      var note = pop.querySelector(".oi-pop-note");
+      if (note && kind === "layout") {
+        var tmp = document.createElement("div"); tmp.innerHTML = _layoutPopHtml(id);
+        var nn = tmp.querySelector(".oi-pop-note"); if (nn) note.innerHTML = nn.innerHTML;
+      }
+      return;
+    }
+    pop.innerHTML = kind === "show" ? _showPopHtml(id) : _layoutPopHtml(id);
+  }
+
+  function _closePops(c) { c.querySelectorAll(".oi-pop").forEach(function (p) { p.remove(); }); }
+
+  function _togglePop(id, kind, anchor) {
+    var c = document.getElementById(id); if (!c) return;
+    var open = c.querySelector(".oi-pop");
+    if (open) { var same = open.getAttribute("data-kind") === kind; _closePops(c); if (same) return; }
+    var inst = instances[id];
+    if (kind === "show") inst._showCountsCache = null;
+    var pop = document.createElement("div");
+    pop.className = "oi-pop"; pop.setAttribute("data-kind", kind);
+    pop.innerHTML = kind === "show" ? _showPopHtml(id) : _layoutPopHtml(id);
+    c.appendChild(pop);
+    var cr = c.getBoundingClientRect(), br = anchor.getBoundingClientRect();
+    pop.style.top = (br.bottom - cr.top + 4) + "px";
+    pop.style.left = Math.max(4, Math.min(br.left - cr.left, cr.width - pop.offsetWidth - 4)) + "px";
+    pop.addEventListener("change", function (e) {
+      var t = e.target;
+      if (t.hasAttribute("data-oi-cat")) toggleShow(id, t.getAttribute("data-oi-cat"), t.checked);
+      else if (t.hasAttribute("data-oi-param")) setLayoutParam(id, t.getAttribute("data-oi-param"), t.type === "checkbox" ? t.checked : t.value);
+    });
+    pop.addEventListener("input", function (e) {
+      var t = e.target;
+      if (t.type !== "range" || !t.hasAttribute("data-oi-param")) return;
+      var spec = _LAYOUT_SPECS[_view(inst).layout.algorithm], key = t.getAttribute("data-oi-param");
+      var s = spec && spec.params.filter(function (q) { return q.key === key; })[0];
+      var out = t.parentNode.querySelector("output"); if (out && s) out.textContent = _fmtParam(s, t.value);
+    });
+    pop.addEventListener("click", function (e) {
+      var t = e.target.closest ? e.target.closest("[data-oi-preset],[data-oi-act]") : null;
+      if (!t) return;
+      if (t.hasAttribute("data-oi-preset")) applyShowPreset(id, t.getAttribute("data-oi-preset"));
+      else if (t.getAttribute("data-oi-act") === "reset") resetLayoutParams(id);
+    });
+    function away(e) {
+      if (!pop.parentNode) { document.removeEventListener("mousedown", away, true); return; }
+      if (pop.contains(e.target) || anchor.contains(e.target)) return;
+      pop.remove(); document.removeEventListener("mousedown", away, true);
+    }
+    document.addEventListener("mousedown", away, true);
+    pop.addEventListener("keydown", function (e) { if (e.key === "Escape") { pop.remove(); anchor.focus(); } });
+  }
+
+  function _installViewControls(id) {
+    var inst = instances[id], c = document.getElementById(id);
+    if (!inst || !inst.cy || !c || inst._viewUi) return;
+    inst._viewUi = true;
+    var cy = inst.cy;
+    _closePops(c);
+    _ensureViewStyles(cy);
+    var tb = c.querySelector(".ov-toolbar");
+    if (tb) {
+      tb.querySelectorAll(".ov-layout-select").forEach(function (sel) {
+        if (!sel.querySelector('option[value="stratified"]')) {
+          var o = document.createElement("option"); o.value = "stratified"; o.textContent = "Stratified";
+          sel.insertBefore(o, sel.firstChild);
+        }
+        var nx = sel.nextElementSibling;
+        if (!(nx && nx.classList.contains("ov-gear"))) {
+          var g = _mkBtn("⚙", "Layout settings: this algorithm's parameters", "ov-gear");
+          sel.parentNode.insertBefore(g, sel.nextSibling);
+          g.addEventListener("click", function (e) { e.stopPropagation(); _togglePop(id, "layout", g); });
+        }
+      });
+      var lod = null;
+      tb.querySelectorAll("select.ov-lod-select").forEach(function (s) {
+        if (!lod && s.querySelector('option[value="0"]') && s.querySelector('option[value="6"]')) lod = s;
+      });
+      if (lod && !tb.querySelector(".ov-show-btn")) {
+        lod.style.display = "none";
+        var lab = lod.previousElementSibling;
+        if (lab && lab.classList.contains("ov-lod-label")) lab.style.display = "none";
+        var sb = _mkBtn("Show ▾", "Show or hide kinds of elements (replaces the LOD levels, which stay as presets)", "ov-show-btn");
+        lod.parentNode.insertBefore(sb, lod);
+        sb.addEventListener("click", function (e) { e.stopPropagation(); _togglePop(id, "show", sb); });
+      }
+      if (!tb.querySelector(".ov-view-group")) {
+        var grp = document.createElement("div"); grp.className = "ov-toolbar-group ov-view-group";
+        var save = _mkBtn("Save view", "Download this view (what is shown, the layout and its settings, nodes you moved) as a .json file");
+        var load = _mkBtn("Load view", "Load a view file saved earlier");
+        var reset = _mkBtn("Reset view", "Forget the view this browser remembered and go back to the defaults");
+        var file = document.createElement("input");
+        file.type = "file"; file.accept = ".json,application/json"; file.style.display = "none";
+        save.addEventListener("click", function () { saveView(id); });
+        load.addEventListener("click", function () { file.value = ""; file.click(); });
+        file.addEventListener("change", function () { if (file.files && file.files[0]) loadView(id, file.files[0]); });
+        reset.addEventListener("click", function () { resetView(id); });
+        grp.appendChild(save); grp.appendChild(load); grp.appendChild(reset); grp.appendChild(file);
+        var png = tb.querySelector('[data-oi-onclick*="exportPNG"],[onclick*="exportPNG"]');
+        var exp = png && png.closest ? png.closest(".ov-toolbar-group") : null;
+        if (exp && exp.parentNode === tb) tb.insertBefore(grp, exp.nextSibling); else tb.appendChild(grp);
+      }
+    }
+    // Tiles open on click; the ordinary popup the generic handler just
+    // opened is removed again.
+    cy.on("tap", "node.oi-fold-tile", function (evt) {
+      removePopup(c);
+      unfoldNode(id, evt.target.id());
+    });
+    // A node the user drags stays where it was put on every later layout.
+    cy.on("dragfree", "node", function (evt) { _pinNodes(id, [evt.target]); });
+    cy.on("viewport", function () { _saveViewSoon(id); });
+    _syncViewControls(id);
+  }
+
+  // Exposed for debugging and for tools that want the raw geometry.
+  function stratifiedLayout(graph, opts) { return _sbLayout(graph, opts); }
 
   // ── Neighborhood Focus ─────────────────────────────────────────────────
 
@@ -9865,6 +11339,20 @@ var ontoink = (function () {
 
     // Big-ontology mode — LOD / Hidden / Super / clustering runtime.
     setLodLevel: setLodLevel,
+    // View controls: Show checklist, layout settings, saved views, folding
+    toggleShow: toggleShow,
+    applyShowPreset: applyShowPreset,
+    setLayoutParam: setLayoutParam,
+    resetLayoutParams: resetLayoutParams,
+    relayout: function (id, o) { _runLayout(id, o || { fit: true }); },
+    saveView: saveView,
+    loadView: loadView,
+    resetView: resetView,
+    getView: getView,
+    foldNode: foldNode,
+    unfoldNode: unfoldNode,
+    stratifiedLayout: stratifiedLayout,
+    layoutSpecs: function () { return JSON.parse(JSON.stringify(_LAYOUT_SPECS)); },
     openAtticPanel: openAtticPanel,
     closeAtticPanel: closeAtticPanel,
     pinFromAttic: pinFromAttic,
@@ -10447,7 +11935,7 @@ var ontoink = (function () {
     // "Show inferences on graph" — inferred edges became indistinguishable
     // from asserted ones. Append the overlay rules to every preset (and to
     // any preset added later) rather than duplicating them three times.
-    stylesheet = (stylesheet || []).concat(_inferredOverlayRules()).concat(_selectionOverlayRules());
+    stylesheet = (stylesheet || []).concat(_inferredOverlayRules()).concat(_selectionOverlayRules()).concat(_viewOverlayRules());
     // presets hard-code their own font/padding/colour/shape values; patch them
     // so a user's Edit Layout settings survive a preset switch.
     stylesheet = _appearancePatch(_typoPatch(stylesheet));

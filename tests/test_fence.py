@@ -162,3 +162,55 @@ def test_pixel_ratio_absent_by_default_and_ignores_garbage():
         render_ontoink("source: fixtures/sample-data.ttl\npixel_ratio: huge", "ontoink", "ontoink", {}, None)
     )
     assert "pixel_ratio" not in bad
+
+
+# ── view / layout / lod keys (saved views, issue #7) ─────────────────────
+
+
+def test_view_key_ships_a_saved_view_to_the_runtime(tmp_path):
+    import json
+    import shutil
+
+    reset_counter()
+    shutil.copy(FIXTURES / "sample-data.ttl", tmp_path / "data.ttl")
+    view = {"ontoink_view": 1, "layout": {"algorithm": "stratified"}, "show": {"dataProps": False}}
+    (tmp_path / "data.ontoink-view.json").write_text(json.dumps(view), encoding="utf-8")
+    render_ontoink.docs_dir = str(tmp_path)
+    html = render_ontoink("source: data.ttl\nview: data.ontoink-view.json", "ontoink", "ontoink", {}, None)
+    assert _graph_blob(html)["viewDefault"] == view
+
+
+def test_view_key_rejects_files_that_are_not_views(tmp_path, caplog):
+    import shutil
+
+    reset_counter()
+    shutil.copy(FIXTURES / "sample-data.ttl", tmp_path / "data.ttl")
+    (tmp_path / "bad.json").write_text('{"hello": 1}', encoding="utf-8")
+    render_ontoink.docs_dir = str(tmp_path)
+    html = render_ontoink("source: data.ttl\nview: bad.json\n", "ontoink", "ontoink", {}, None)
+    assert "viewDefault" not in _graph_blob(html)
+    assert "not an OntoInk view file" in caplog.text
+
+
+def test_missing_view_file_warns_but_still_renders(tmp_path, caplog):
+    import shutil
+
+    reset_counter()
+    shutil.copy(FIXTURES / "sample-data.ttl", tmp_path / "data.ttl")
+    render_ontoink.docs_dir = str(tmp_path)
+    html = render_ontoink("source: data.ttl\nview: nope.json\n", "ontoink", "ontoink", {}, None)
+    assert "data-ontoink-graph" in html
+    assert "could not read view file" in caplog.text
+
+
+def test_layout_and_lod_keys_set_the_defaults(caplog):
+    reset_counter()
+    render_ontoink.docs_dir = str(FIXTURES.parent)
+    blob = _graph_blob(render_ontoink("source: fixtures/sample-data.ttl\nlayout: Stratified\nlod: 9\n",
+                                      "ontoink", "ontoink", {}, None))
+    assert blob["layoutDefault"] == "stratified"
+    assert blob["lod_default"] == 6
+    blob = _graph_blob(render_ontoink("source: fixtures/sample-data.ttl\nlayout: spiral\n",
+                                      "ontoink", "ontoink", {}, None))
+    assert "layoutDefault" not in blob
+    assert "unknown layout" in caplog.text

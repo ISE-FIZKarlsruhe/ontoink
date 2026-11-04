@@ -223,6 +223,42 @@ Each `ontoink` code block accepts these YAML options:
 | `shape_drift` | `off`   | Compare committed shapes against what the data implies |
 | `predicates` | optional | Hide or fold predicates out of the diagram     |
 | `validation_inference` | `none` | pySHACL inference mode for build-time validation |
+| `layout`     | auto     | First layout: `stratified`, `dagre`, `cose`, `circle`, `concentric`, `breadthfirst` or `grid`. Auto = Dagre under 500 nodes, Stratified above |
+| `lod`        | auto     | First level of detail, `0`–`6` (the **Show** presets) |
+| `view`       | optional | A view file saved with **Save view** — what is shown, the layout and its settings, nodes you moved — so every reader opens on it |
+
+### Large ontologies: the Stratified layout and saved views
+
+**Stratified** lays a large ontology out to fit the screen instead of growing into one endless row:
+
+- **Sibling blocks.** Children stack into short columns under their parent and wrap into rows, so the drawing takes the canvas's shape while parents stay above their children.
+- **Two bands.** Classes (the T-Box) sit above instances (the A-Box). Each instance hangs under its most specific class, and nothing overlaps.
+- **Tiles.** When a part of the hierarchy could not be read at the current screen size, it folds into a tile, for example *Material ▸ 1,288 subclasses · 22,400 instances*. Click a tile to open it where it is; right-click a node to fold it.
+
+The **⚙** next to the layout picker holds each layout's settings. For Stratified these are:
+
+- target shape
+- which predicates count as hierarchy: `rdfs:subClassOf`, `skos:broader` and `^skos:narrower` by default; prefix with `^` when the subject is the parent
+- instances shown under their class or counted on it
+- the readability floor below which subtrees fold
+- gaps
+
+**Show ▾** replaces the level-of-detail list with one checkbox per kind (classes, instances, object properties, data properties & literals, restrictions, SHACL, inferred …). The L0–L6 levels remain as presets.
+
+Everything you change is remembered in your browser, so a refresh keeps it:
+
+- **Save view** downloads the view as `.ontoink-view.json`, and **Load view** brings one back on another machine.
+- **Reset view** returns to the defaults.
+- To publish a view, commit the file next to the TTL and point the fence at it:
+
+````markdown
+```ontoink
+source: vocabularies/tadirah.ttl
+view: vocabularies/tadirah.ontoink-view.json
+```
+````
+
+A reader's own changes still take precedence; their **Reset view** returns to your file.
 
 ### Shape recommendation
 
@@ -374,6 +410,9 @@ Every OntoInk diagram comes with a toolbar:
 | **+** / **-**      | Zoom in / out                                             |
 | **Fit**            | Fit all nodes into the viewport                           |
 | **Fullscreen**     | Toggle fullscreen mode                                    |
+| Layout picker + **⚙** | Choose the layout (Stratified, Dagre, Force, …) and tune its settings |
+| **Show ▾**         | Show or hide each kind of element; L0–L6 presets          |
+| **Save view** / **Load view** / **Reset view** | Download, load or forget the current view (shown kinds, layout, settings, moved nodes) |
 | **PNG**            | Export the current view as a high-DPI PNG image            |
 | **SVG**            | Export as scalable vector graphics                        |
 | **TTL**            | Download the current TTL data                             |
