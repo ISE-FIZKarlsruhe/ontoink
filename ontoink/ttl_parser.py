@@ -8,6 +8,8 @@ from typing import Dict, List, Optional, Set, Tuple
 from rdflib import BNode, Graph, Literal, Namespace, URIRef
 from rdflib.namespace import OWL, RDF, RDFS, XSD
 
+from .prefix_advice import advise as _advise_prefixes
+
 SH = Namespace("http://www.w3.org/ns/shacl#")
 
 # ---------------------------------------------------------------------------
@@ -170,6 +172,34 @@ def _format_cardinality(min_c, max_c) -> str:
     mn = int(min_c) if min_c is not None else 0
     mx = str(int(max_c)) if max_c is not None else "*"
     return f"[{mn}..{mx}]"
+
+
+def _declared_prefix_map(ttl_text: str) -> Dict[str, str]:
+    """Every prefix the Turtle declares, the built-in vocabularies' and the default prefix's
+    included - for the prefix advice (#9), where an https rdfs is the commonest slip of all. The
+    legend's own map, `_extract_namespaces`, leaves those out."""
+    declared: Dict[str, str] = {}
+    for m in re.finditer(r"(?:@prefix|PREFIX)\s+([\w.-]*)\s*:\s*<([^>]*)>", ttl_text, re.IGNORECASE):
+        declared[m.group(1)] = m.group(2)
+    return declared
+
+
+def _prefix_smells(advice: Dict[str, dict]) -> List[dict]:
+    """The prefix advice (#9) as the two smells the statistics panel lists."""
+    uris = [{"iri": "", "label": f'{p}: {a["uri"]} → {a["preferredUri"]}'}
+            for p, a in sorted(advice.items()) if a["preferredUri"]]
+    names = [{"iri": "", "label": f'{p}: → {a["preferredPrefix"]}:'}
+             for p, a in sorted(advice.items()) if a["preferredPrefix"]]
+    smells = []
+    if uris:
+        smells.append({**SMELL_CATALOG["prefix-uri-not-standard"], "id": "prefix-uri-not-standard",
+                       "entities": uris,
+                       "suggestion": "Declare the namespace's own URI; terms under another are other IRIs."})
+    if names:
+        smells.append({**SMELL_CATALOG["prefix-not-preferred"], "id": "prefix-not-preferred",
+                       "entities": names,
+                       "suggestion": "Use the prefix the namespace's resource prefers, as Bioregistry records it."})
+    return smells
 
 
 def _extract_namespaces(g: Graph, ttl_text: str = "") -> Dict[str, str]:
@@ -763,6 +793,9 @@ def apply_predicate_policy(graph: Graph, policy: Optional[dict]) -> dict:
         "hide_prefixes": [],
         "fold_prefixes": [],
         "badge_prefixes": [],
+        # 0.8.1 (#10): a node's rdfs:label is its name, so the triple is not drawn again as a
+        # literal beside it; `predicates: {show_label_triples: true}` draws it as before.
+        "show_label_triples": False,
     }
     if not policy:
         return result
@@ -770,6 +803,7 @@ def apply_predicate_policy(graph: Graph, policy: Optional[dict]) -> dict:
     preds = policy.get("predicates") if isinstance(policy, dict) else None
     if not preds:
         return result
+    result["show_label_triples"] = bool(preds.get("show_label_triples"))
 
     ns_map = _build_prefix_map(graph)
 
@@ -963,6 +997,8 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     # A property's characteristics, collected from its rdf:type statements (step 2) and drawn on
     # the property itself once every node exists (step 2d).
     characteristics: Dict[str, Set[str]] = {}
+    # Each node's labels, kept on the node rather than drawn as literals (#10, step 2d).
+    labels_of: Dict[str, List[dict]] = {}
 
     # Compile the predicate policy once (empty sets when no policy given).
     pol = apply_predicate_policy(g, policy)
@@ -1155,6 +1191,12 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
                 })
 
         elif isinstance(o, Literal):
+            if p == RDFS.label and not pol["show_label_triples"]:
+                # #10: the label is already the node's name; drawing it again as a literal beside
+                # the node was clutter. Every label stays on the node, other languages too.
+                labels_of.setdefault(s_id, []).append(
+                    {"value": str(o), "lang": getattr(o, "language", None) or None})
+                continue
             lit_id = _literal_id(s_id, str(p), str(o))
             if lit_id not in nodes:
                 nodes[lit_id] = {
@@ -1473,6 +1515,9 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
         ordered = [word for _, word in _CHARACTERISTICS if word in words]
         node["data"]["characteristics"] = ordered
         node["data"]["label"] = f'{node["data"]["label"]} ({", ".join(ordered)})'
+    for node_id, labels in labels_of.items():
+        if node_id in nodes:
+            nodes[node_id]["data"]["labels"] = labels
 
     # -----------------------------------------------------------------------
     # Step 3: Extract SHACL constraints
@@ -1559,6 +1604,10 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     metrics = _compute_metrics(g, nodes, edges, classes, shacl_data)
     consistency = _check_consistency(g)
     smells = _detect_smells(g, nodes, edges, classes, shacl_data, namespaces, shape_graph)
+    # #9: each declared prefix checked against Bioregistry; a better choice is said in the smells
+    # and on the prefix legend.
+    prefix_advice = _advise_prefixes(_declared_prefix_map(all_ttl))
+    smells.extend(_prefix_smells(prefix_advice))
 
     # Stamp deprecation onto the elements themselves so the stylesheet can dim
     # obsolete terms. Done as one pass over the finished node map rather than
@@ -1590,6 +1639,7 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
         "smells": smells,
         "node_badges": node_badges,
         "ontologyMetadata": _extract_ontology_metadata(g),
+        "prefixAdvice": prefix_advice,
     }
 
     # Defensive fold pass: any folded literal that slipped through
@@ -2547,6 +2597,26 @@ SMELL_CATALOG = {
         "description": "The ontology mints new terms in someone else's well-known namespace (foaf:, schema:, owl: …).",
         "reference": "OOPS! P40",
         "url": "https://oops.linkeddata.es/catalogue.jsp",
+    },
+    # ── Prefix map against Bioregistry (#9) ──────────────────────────────
+    "prefix-uri-not-standard": {
+        "name": "Namespace URI Differs From Bioregistry's",
+        "severity": "warning",
+        "description": "A prefix stands for a URI that Bioregistry records as another way of "
+                       "writing a namespace's URI, or a near miss of it - https for http, a lost "
+                       "'#'. Terms under it are other IRIs, which no tool takes for that "
+                       "namespace's.",
+        "reference": "Bioregistry, OBO context (issue #9)",
+        "url": "https://bioregistry.io",
+    },
+    "prefix-not-preferred": {
+        "name": "Prefix Differs From the Preferred One",
+        "severity": "info",
+        "description": "A namespace is abbreviated by a prefix other than the one its resource "
+                       "prefers, as Bioregistry records it; readers and other tools know it by "
+                       "that one.",
+        "reference": "Bioregistry, OBO context (issue #9)",
+        "url": "https://bioregistry.io",
     },
     "no-license": {
         "name": "No License Declared",

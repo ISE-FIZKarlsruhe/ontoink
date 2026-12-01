@@ -17,6 +17,15 @@ All notable changes to OntoInk are documented here. This project follows [Semant
 - **Annotation properties are no longer drawn as individuals.** A file's own description of the annotation properties it uses is left out of the graph, as WebVOWL and Protégé leave it out.
 - **Datatypes, `owl:Thing` and the top properties** are drawn as datatypes, a class and properties, not as individuals.
 - **An ontology without an IRI** no longer shows a blank node's name as its IRI, in the metadata panel or in the *No License Declared* smell.
+- **Showing inferences keeps your layout** ([#8](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/8)). *Show inferences on graph* no longer lays the whole graph out again. Nodes you moved stay where you put them, and a node only an inference brings goes beside what it is joined to.
+- **A label is drawn once** ([#10](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/10)). A node's `rdfs:label` is its name, so it is no longer drawn again as a literal beside the node. `predicates: {show_label_triples: true}` brings the triples back.
+
+### Added — your prefixes, checked against Bioregistry ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9))
+
+- **Each prefix you declare is checked against Bioregistry** ([OBO context](https://bioregistry.io)).
+  - A slip in a namespace's URI is said: `https` for RDF Schema's `http`, or a lost `#`.
+  - So is a prefix other than the preferred one, such as `chebi` for `CHEBI`, or a tool's `ns1` for `obo`.
+  - The advice shows on the prefix legend and in the statistics panel's quality smells.
 
 ## [0.8.0] - 2026-11-04
 

@@ -2889,6 +2889,37 @@ var ontoink = (function () {
     makeDraggable(el);
   }
 
+  // The prefix legend's tags. A prefix Bioregistry has a better choice for (#9) carries it - the
+  // preferred prefix, the namespace's own URI, or both - and an advised prefix the legend would
+  // otherwise leave out, rdfs under https say, is shown for the advice alone. Pure: maps in, HTML
+  // out, so it runs under Node in the tests.
+  function _nsTagsHtml(activeNs, allNs, advice) {
+    advice = advice || {};
+    function tag(p, uri, cls) {
+      var a = advice[p], better = [], extra = "", title = "";
+      if (a) {
+        if (a.preferredPrefix) better.push(a.preferredPrefix + ":");
+        if (a.preferredUri) better.push(a.preferredUri);
+        cls += " ov-ns-advised";
+        title = ' title="Bioregistry prefers ' + esc(better.join(" ")) + '"';
+        extra = ' <span class="ov-ns-better">→ ' + esc(better.join(" ")) + '</span>';
+      }
+      return '<span class="' + cls + '"' + title + '><b>' + esc(p) + ':</b> ' + esc(uri) + extra + '</span>';
+    }
+    var activeKeys = Object.keys(activeNs).sort(), allKeys = Object.keys(allNs).sort();
+    var html = "";
+    activeKeys.forEach(function(p) { html += tag(p, activeNs[p], "ov-ns-tag"); });
+    Object.keys(advice).sort().forEach(function(p) {
+      if (!(p in activeNs) && !(p in allNs)) html += tag(p, advice[p].uri, "ov-ns-tag");
+    });
+    if (allKeys.length > activeKeys.length) {
+      html += '<span class="ov-ns-all" style="display:none;">';
+      allKeys.forEach(function(p) { if (!activeNs[p]) html += tag(p, allNs[p], "ov-ns-tag ov-ns-dim"); });
+      html += '</span>';
+    }
+    return html;
+  }
+
   function buildNsOverlay(container, data) {
     var el = container.querySelector(".ov-ns-overlay");
     if (!el) return;
@@ -2896,9 +2927,12 @@ var ontoink = (function () {
 
     var activeNs = data.activeNamespaces || {};
     var allNs = data.namespaces || {};
+    var advice = data.prefixAdvice || {};
     var activeKeys = Object.keys(activeNs).sort();
     var allKeys = Object.keys(allNs).sort();
-    if (activeKeys.length === 0 && allKeys.length === 0) { el.style.display = "none"; return; }
+    if (activeKeys.length === 0 && allKeys.length === 0 && Object.keys(advice).length === 0) {
+      el.style.display = "none"; return;
+    }
 
     var cid = container.id;
     var hasHidden = allKeys.length > activeKeys.length;
@@ -2906,12 +2940,7 @@ var ontoink = (function () {
     if (hasHidden) html += '<button class="ov-ns-toggle" data-oi-onclick="ontoink.toggleAllNs(\'' + cid + '\')">Show all</button>';
     html += '<button class="ov-overlay-close" data-oi-onclick="this.closest(\'.ov-ns-overlay\').style.display=\'none\'">&times;</button></div>';
     html += '<div class="ov-overlay-body"><div class="ov-ns-tags">';
-    activeKeys.forEach(function(p) { html += '<span class="ov-ns-tag"><b>' + esc(p) + ':</b> ' + esc(activeNs[p]) + '</span>'; });
-    if (hasHidden) {
-      html += '<span class="ov-ns-all" style="display:none;">';
-      allKeys.forEach(function(p) { if (!activeNs[p]) html += '<span class="ov-ns-tag ov-ns-dim"><b>' + esc(p) + ':</b> ' + esc(allNs[p]) + '</span>'; });
-      html += '</span>';
-    }
+    html += _nsTagsHtml(activeNs, allNs, advice);
     html += '</div></div>';
     el.innerHTML = html;
     el.style.display = "";
@@ -9434,6 +9463,46 @@ var ontoink = (function () {
     if (overlayOn) setInferredOverlay(id, true);
   }
 
+  // Places for the nodes only an inference brings (#8), so that showing inferences moves nothing
+  // already drawn. Each new node goes beside the drawn node it is joined to - or beside a new node
+  // placed before it - and, joined to neither, beside the drawing's centre. Nodes around one anchor
+  // fan out on rings, each kept clear of everything drawn or placed. Pure: the new ids, the links
+  // ({s, o}) and the drawn positions in; the new nodes' positions out.
+  function _placeInferredNodes(newIds, links, positions) {
+    var MIN = 60, placed = {}, used = {}, taken = [];
+    var keys = Object.keys(positions), sx = 0, sy = 0;
+    keys.forEach(function(k) { taken.push(positions[k]); sx += positions[k].x; sy += positions[k].y; });
+    var centre = keys.length ? { x: sx / keys.length, y: sy / keys.length } : { x: 0, y: 0 };
+    function clear(p) {
+      for (var i = 0; i < taken.length; i++) {
+        var dx = taken[i].x - p.x, dy = taken[i].y - p.y;
+        if (dx * dx + dy * dy < MIN * MIN) return false;
+      }
+      return true;
+    }
+    newIds.forEach(function(id) {
+      var anchor = null, key = "\u0000centre";
+      for (var i = 0; i < links.length && !anchor; i++) {
+        var other = links[i].s === id ? links[i].o : (links[i].o === id ? links[i].s : null);
+        if (other === null || other === id) continue;
+        if (positions[other]) { anchor = positions[other]; key = other; }
+        else if (placed[other]) { anchor = placed[other]; key = other; }
+      }
+      if (!anchor) anchor = centre;
+      var k = used[key] || 0, spot = null;
+      for (var tries = 0; tries < 96 && !spot; tries++, k++) {
+        var ring = Math.floor(k / 8), slot = k % 8;
+        var r = 110 + 70 * ring, a = (slot / 8) * 2 * Math.PI + ring * 0.39;
+        var p = { x: anchor.x + r * Math.cos(a), y: anchor.y + r * Math.sin(a) };
+        if (clear(p)) spot = p;
+      }
+      used[key] = k;
+      placed[id] = spot || { x: anchor.x + 110 + 70 * Math.floor(k / 8), y: anchor.y };
+      taken.push(placed[id]);
+    });
+    return placed;
+  }
+
   // Show or hide inferred triples as overlay edges (and helper nodes) on the graph.
   // Inferred elements get edgeType: "inferred" / data.inferred=true so the
   // cytoscape style block colors them distinctly (configurable via Edit Layout).
@@ -9446,21 +9515,32 @@ var ontoink = (function () {
     if (!show) return;
 
     var inferred = inst._lastReasoning.inferred || [];
-    var existingIds = {};
+    var existingIds = {}, newIds = [], links = [];
     cy.nodes().forEach(function(n) { existingIds[n.data("id")] = true; });
     inferred.forEach(function(t, i) {
       if (t.isLiteral) return;  // Skip literal triples in the visual overlay
       if (!existingIds[t.s] && !cy.getElementById(t.s).length) {
         cy.add({ group: "nodes", data: { id: t.s, label: t.sLabel || t.s.split(/[#/]/).pop(), type: "Individual", color: "#E6E6E6", shape: "ellipse", iri: t.s, source: "", namespace: "", inferred: true }});
         existingIds[t.s] = true;
+        newIds.push(t.s);
       }
       if (!existingIds[t.o] && !cy.getElementById(t.o).length) {
         cy.add({ group: "nodes", data: { id: t.o, label: t.oLabel || t.o.split(/[#/]/).pop(), type: "Individual", color: "#E6E6E6", shape: "ellipse", iri: t.o, source: "", namespace: "", inferred: true }});
         existingIds[t.o] = true;
+        newIds.push(t.o);
       }
+      links.push({ s: t.s, o: t.o });
       cy.add({ group: "edges", data: { id: "inf_" + i + "_" + Math.random().toString(36).slice(2,6), source: t.s, target: t.o, label: t.pLabel || t.p.split(/[#/]/).pop(), iri: t.p, edgeType: "inferred", inferred: true }});
     });
-    cy.layout({ name: "dagre", rankDir: "BT", nodeSep: 60, rankSep: 80, animate: true, animationDuration: 300, fit: false, padding: 30 }).run();
+    // #8: no layout over the whole graph any more - it put every node, the ones the reader had
+    // moved too, back where Dagre wanted them. Only the nodes an inference brings are placed,
+    // beside what they are joined to; everything already drawn stays where it is.
+    var positions = {};
+    cy.nodes().forEach(function(n) {
+      if (!n.data("inferred")) { var pos = n.position(); positions[n.id()] = { x: pos.x, y: pos.y }; }
+    });
+    var placed = _placeInferredNodes(newIds, links, positions);
+    newIds.forEach(function(nid) { cy.getElementById(nid).position(placed[nid]); });
     // Refresh the legend so the new "Inferred (OWL)" row appears (or disappears)
     var container = document.getElementById(id);
     if (container && inst.data) { buildLegendOverlay(container, inst.data); buildNsOverlay(container, inst.data); }

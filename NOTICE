@@ -50,3 +50,21 @@ the ONTOINK_REASONER environment variable.
     License: W3C Software License
     Lightweight OWL-RL implementation in Python; fastest and weakest of the
     available reasoners.
+
+Bundled data
+------------
+
+  Bioregistry extended prefix map, OBO context
+    File:    ontoink/resources/prefixes/bioregistry-obo.epm.json.gz
+    Source:  https://github.com/biopragmatics/bioregistry
+             (exports/contexts/obo.epm.json, retrieved 2026-12-01)
+    License: CC0 1.0 Universal for Bioregistry's manually curated data;
+             aggregated data are redistributed under their original licenses.
+    The prefix advice (issue #9) reads it to tell a declared prefix or URI
+    the namespace's preferred one.
+
+    Citation:
+      Hoyt, C. T., Balk, M., Callahan, T. J., Domingo-Fernández, D., et al.
+      (2022). Unifying the identification of biomedical entities with the
+      Bioregistry. Scientific Data, 9, 714.
+      https://doi.org/10.1038/s41597-022-01807-3

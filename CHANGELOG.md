@@ -17,12 +17,51 @@
 - **Annotation properties were individuals** — the report "it also shows all the individuals that are type of annotation properties, which we don't want". A file that declares the annotation properties it uses, with a label or a definition, drew each one as an individual: 1,047 nodes over the library. Their own description is not drawn any more, as WebVOWL and Protégé's graph views do not draw it; an annotation property something points at is drawn, as an `AnnotationProperty` node. OWL 2's built-in ones, such as `rdfs:label` and `owl:versionInfo`, count whether a file declares them or not. A punned IRI that is also a class or another property is drawn as that.
 - **Datatypes, `owl:Thing` and the top properties were individuals.** `rdfs:Literal`, `owl:real` and the XSD types are `Datatype` nodes, `owl:Thing` and `owl:Nothing` are classes, and `owl:topObjectProperty` and `owl:topDataProperty` are properties.
 
-Over OntoBoard's library, 162 of the 322 graphs change: 16,670 nodes become 14,433, 2,549 classes 2,337 and 2,786 individuals 1,681.
+### Fixed — showing inferences rearranged the diagram ([#8](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/8))
+
+- **Turning on *Show inferences on graph* moved every node, the ones you had placed by hand too.** `setInferredOverlay` added the inferred edges and nodes, then ran Dagre over the whole graph. It now runs no layout. A node that only an inference brings goes beside the drawn node it is joined to, or beside the drawing's centre, on rings clear of everything drawn; nothing already drawn moves. `_placeInferredNodes` does the placing, and `tests/test_inferred_overlay_layout.py` runs it under Node.
+
+### Added — the prefix map is checked against Bioregistry ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9))
+
+- **Each prefix a file declares is checked against Bioregistry's OBO-context extended prefix map**, bundled in `ontoink/resources/prefixes/`: 2,499 records, retrieved 2026-12-01. Bioregistry's curated data are CC0; its aggregated data come under their original licenses (see `NOTICE`).
+  - A URI that is another way of writing a namespace's, or a slip of it, is told the namespace's URI. Examples: `https://www.w3.org/2000/01/rdf-schema#`, or OWL-Time without its `#`. This is a warning, because terms under such a URI are other IRIs.
+  - A prefix other than the namespace's preferred one, such as `chebi` or a tool's `ns1` for OBO's PURLs, is told that one. This is an info.
+  - Left alone: an unknown namespace; a project namespace that shares a registered prefix's name; the default prefix; and the XML namespace as the XML Namespaces spec writes it.
+  - Also left alone: `http` where Bioregistry links with `https`. The terms of Creative Commons and DBpedia are `http` IRIs, so `https` would rename them.
+- **The OBO context is used, not the `bioregistry.epm.json` the issue links.** Its preferred prefixes are the resources' own, `CHEBI` and `rdfs`, which are the issue's two examples. The default context prefers `chebi`.
+- **Where it shows:** two smells in the statistics panel, and the prefix legend, where an advised prefix carries the better choice. An advised built-in prefix, such as `rdfs` under `https`, appears in the legend for the advice alone. In the JSON it is `prefixAdvice`.
+- **Over OntoBoard's 322 pattern files, advice comes up in 56:**
+  - tools' `ns1:` and `ns2:` for `obo:`, `swrl:` and `oboInOwl:`;
+  - `terms:` for `dcterms:`;
+  - `geo:` for `geosparql:` (Bioregistry's `geo` is the Gene Expression Omnibus);
+  - one OWL-Time namespace without its `#`.
+
+### Changed — a label is drawn once ([#10](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/10))
+
+- **A node's `rdfs:label` is its name, and was drawn again as a literal beside it.** In the playground, "Alice", "Bob" and "Acme Corp" appeared twice each. The triple is no longer drawn, and every label stays on the node in its `labels`, other languages too.
+- A fence policy of `predicates: {show_label_triples: true}` draws the triples as before, and a policy that folds labels into badges still does. Over OntoBoard's library this removes 4,024 literal nodes.
+
+### CI
+
+- **The Python 3.9 job runs on Ubuntu 24.04.** `ubuntu-latest` became 26.04, which has no Python 3.9, so 0.8.1's first CI run failed before testing anything. The package still supports 3.9.
+- **`fail-fast` is off**, so one version's failure no longer cancels the others.
+
+Over OntoBoard's library, all 322 graphs change:
+
+| | 0.8.0 | 0.8.1 |
+|---|---:|---:|
+| Nodes | 16,670 | 10,409 |
+| Edges | 17,514 | 12,316 |
+| Classes | 2,549 | 2,337 |
+| Individuals | 2,786 | 1,681 |
 
 ### Added
 
-- `NODE_STYLES` has `Class expression` (a pale rounded rectangle) and `AnnotationProperty` (a violet hexagon). The browser code is unchanged: both are drawn with their own shape and colour, listed in the legend, and shown with the instances under **Show ▾**, as property nodes already are.
-- `tests/test_anonymous_classes.py` (18 tests) and `tests/test_owl_vocabulary_nodes.py` (16).
+- `NODE_STYLES` has `Class expression` (a pale rounded rectangle) and `AnnotationProperty` (a violet hexagon). Both are drawn with their own shape and colour, listed in the legend, and shown with the instances under **Show ▾**, as property nodes already are.
+- **New tests:**
+  - `tests/test_anonymous_classes.py` (18) and `tests/test_owl_vocabulary_nodes.py` (16);
+  - `tests/test_inferred_overlay_layout.py` (8), `tests/test_prefix_advice.py` (15) and `tests/test_label_triples.py` (6).
+- `scripts/build_prefix_map.py` rebuilds the bundled prefix map, with the same bytes for the same input.
 
 ## [0.8.0] - 2026-11-04
 
