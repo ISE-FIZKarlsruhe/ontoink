@@ -8,8 +8,13 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Python 3.9 has no build for Ubuntu 26.04, which ubuntu-latest became in late 2026: 0.8.1's
+    # first CI run failed setting it up. The package still supports 3.9 (requires-python >= 3.9),
+    # so that one job stays on 24.04, where 0.8.0's CI ran it.
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
+      # One version's failure no longer cancels the others, so a run says which versions fail.
+      fail-fast: false
       matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
