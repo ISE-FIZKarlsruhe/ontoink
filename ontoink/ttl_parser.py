@@ -44,6 +44,13 @@ NODE_STYLES = {
     # were drawn as individuals despite being declared `rdf:type owl:ObjectProperty`.
     "ObjectProperty": ("hexagon", "#BFDBFE"),
     "DatatypeProperty": ("hexagon", "#BBF7D0"),
+    # An anonymous class - "specifically dependent continuant or (independent continuant and
+    # not spatial region)" as a property's domain - drawn as what it says, in Manchester
+    # syntax. Rounded and paler than a class, because it has no name to look up.
+    "Class expression": ("round-rectangle", "#FCEFD6"),
+    # An annotation property drawn as a node - it carries a label or a definition of its own.
+    # It fell through to "Individual" as object and datatype properties did before 0.7.9.
+    "AnnotationProperty": ("hexagon", "#E9D5FF"),
 }
 
 # Edge type → (line-style, line-color, arrow-shape, width)
@@ -206,7 +213,48 @@ def _detect_property_types(g: Graph) -> Tuple[Set[str], Set[str]]:
     return obj_props, data_props
 
 
-def _node_kind(iri, classes, obj_props=(), data_props=()) -> str:
+# OWL's and RDF Schema's own vocabulary for describing resources. A resource typed with one of
+# these is being described - "this property is transitive", "these classes are disjoint", "this
+# is a datatype" - not classified, so the type is no class of the ontology's and is not drawn as
+# one. owl:Thing and owl:Nothing are classes, and are drawn as classes where an axiom names them.
+_RDFS_METAMODEL = {str(RDFS.Datatype), str(RDFS.Class), str(RDFS.Resource), str(RDF.Property),
+                   str(RDF.List), str(RDFS.ContainerMembershipProperty)}
+_OWL_TOP_AND_BOTTOM = {str(OWL.Thing), str(OWL.Nothing)}
+
+# A property's characteristics, in the order Protégé lists them; drawn on the property, as
+# WebVOWL writes them - "part of (transitive)" - not as an rdf:type edge to a class.
+_CHARACTERISTICS = (
+    (str(OWL.FunctionalProperty), "functional"),
+    (str(OWL.InverseFunctionalProperty), "inverse functional"),
+    (str(OWL.TransitiveProperty), "transitive"),
+    (str(OWL.SymmetricProperty), "symmetric"),
+    (str(OWL.AsymmetricProperty), "asymmetric"),
+    (str(OWL.ReflexiveProperty), "reflexive"),
+    (str(OWL.IrreflexiveProperty), "irreflexive"),
+)
+_CHARACTERISTIC_WORDS = dict(_CHARACTERISTICS)
+
+_BUILTIN_DATATYPES = {str(RDFS.Literal), str(RDF.PlainLiteral), str(RDF.langString),
+                      str(RDF.XMLLiteral), str(RDF.HTML), str(OWL.real), str(OWL.rational)}
+# What OWL 2 makes of its built-in properties whether a file declares them or not.
+_BUILTIN_ANNOTATION_PROPERTIES = {
+    str(RDFS.label), str(RDFS.comment), str(RDFS.seeAlso), str(RDFS.isDefinedBy),
+    str(OWL.versionInfo), str(OWL.deprecated), str(OWL.priorVersion),
+    str(OWL.backwardCompatibleWith), str(OWL.incompatibleWith),
+}
+_BUILTIN_OBJECT_PROPERTIES = {str(OWL.topObjectProperty), str(OWL.bottomObjectProperty)}
+_BUILTIN_DATA_PROPERTIES = {str(OWL.topDataProperty), str(OWL.bottomDataProperty)}
+
+
+def _is_metamodel(iri: str) -> bool:
+    return iri.startswith(str(OWL)) or iri in _RDFS_METAMODEL
+
+
+def _is_datatype(iri: str, datatypes=()) -> bool:
+    return iri in datatypes or iri in _BUILTIN_DATATYPES or iri.startswith(str(XSD))
+
+
+def _node_kind(iri, classes, obj_props=(), data_props=(), ann_props=(), datatypes=()) -> str:
     """What a resource drawn as a node is: a class, a property, or an individual.
 
     The decision used to be ``"Class" if iri in classes else "Individual"``, written in four
@@ -226,12 +274,18 @@ def _node_kind(iri, classes, obj_props=(), data_props=()) -> str:
     not shown as classes.
     """
     key = str(iri)
-    if key in classes:
+    if key in classes or key in _OWL_TOP_AND_BOTTOM:
         return "Class"
-    if key in obj_props:
+    if key in obj_props or key in _BUILTIN_OBJECT_PROPERTIES:
         return "ObjectProperty"
-    if key in data_props:
+    if key in data_props or key in _BUILTIN_DATA_PROPERTIES:
         return "DatatypeProperty"
+    # 0.8.1: an annotation property and a datatype fell through to "Individual" just as the
+    # properties above did before 0.7.9 - owl:versionInfo, rdfs:Literal, xsd:dateTime.
+    if key in ann_props or key in _BUILTIN_ANNOTATION_PROPERTIES:
+        return "AnnotationProperty"
+    if _is_datatype(key, datatypes):
+        return "Datatype"
     return "Individual"
 
 
@@ -356,6 +410,9 @@ def _extract_owl_restrictions(g: Graph) -> List[dict]:
             "op": None,
             "filler_iri": None,
             "filler_label": None,
+            # A filler that is itself a class expression - ∃ has part.(A ⊔ B). Without it the
+            # edge fell back to a self-loop, which reads as a cardinality restriction.
+            "filler_bnode": None,
             "cardinality": None,
             "via": via_name,
             "bnode": restr,
@@ -373,6 +430,8 @@ def _extract_owl_restrictions(g: Graph) -> List[dict]:
             elif isinstance(obj, Literal):
                 record["filler_iri"] = None
                 record["filler_label"] = str(obj)
+            elif isinstance(obj, BNode):
+                record["filler_bnode"] = obj
             if pred_local in ("onClass", "onDataRange"):
                 continue  # used together with qualified cardinality below
             record["op"] = pred_local
@@ -403,24 +462,34 @@ def _extract_owl_restrictions(g: Graph) -> List[dict]:
     return out
 
 
-def _extract_boolean_class_members(g: Graph) -> Tuple[List[dict], Set[BNode]]:
+def _extract_boolean_class_members(
+    g: Graph, rendered_restrictions: Optional[Set[BNode]] = None
+) -> Tuple[List[dict], Set[BNode]]:
     """Collapse an anonymous ``owl:Class`` defined by ``owl:intersectionOf`` /
-    ``owl:unionOf`` — attached to a NAMED class via rdfs:subClassOf or
-    owl:equivalentClass — into rdfs:subClassOf edges to/from its NAMED members,
+    ``owl:unionOf`` on a NAMED class into rdfs:subClassOf edges to/from its members,
     so the anonymous wrapper doesn't render as a disconnected node.
 
-    intersectionOf : the defined class is below each conjunct (``cls ⊑ member``, ⊓).
-    unionOf        : each disjunct is below the defined class (``member ⊑ cls``, ⊔).
+    intersectionOf, via rdfs:subClassOf or owl:equivalentClass: the class is below each
+    conjunct (``cls ⊑ member``, ⊓).
+    unionOf, via owl:equivalentClass only: each disjunct is below the class
+    (``member ⊑ cls``, ⊔). Via rdfs:subClassOf a union says only that the class is below the
+    union as a whole - ``C ⊑ A ⊔ B`` makes neither A nor B a subclass of C - so that wrapper is
+    left alone, and drawn whole as a class expression. Until 0.8.1 it was drawn as A ⊑ C and
+    B ⊑ C, which the ontology does not say.
 
-    Restriction members of the same wrapper are rendered by
-    ``_extract_owl_restrictions``; here we wire only the *named* members.
-    Returns ``(edges, consumed_bnodes)`` where each edge dict carries
-    ``sub_iri`` / ``super_iri`` / ``op`` (the operator symbol), and
-    ``consumed_bnodes`` is the wrapper plus its RDF-list cells to suppress.
+    A member that is itself anonymous - a complement, a nested union, a restriction inside a
+    union - is returned as its blank node, for the caller to draw as a class expression. A
+    restriction member that ``_extract_owl_restrictions`` already renders as an edge of its own
+    (``rendered_restrictions``) is skipped.
+
+    Returns ``(edges, consumed_bnodes)`` where each edge dict carries ``sub`` / ``super`` (an
+    IRI string, or a BNode for an anonymous member) and ``op`` (the operator symbol), and
+    ``consumed_bnodes`` is each wrapper plus its RDF-list cells to suppress.
     """
     out: List[dict] = []
     consumed: Set[BNode] = set()
-    for via_pred, _via_name in _RESTRICTION_VIA:
+    rendered_restrictions = rendered_restrictions or set()
+    for via_pred, via_name in _RESTRICTION_VIA:
         for cls, _, target in g.triples((None, via_pred, None)):
             if not isinstance(cls, URIRef) or not isinstance(target, BNode):
                 continue
@@ -433,16 +502,162 @@ def _extract_boolean_class_members(g: Graph) -> Tuple[List[dict], Set[BNode]]:
                 lst = g.value(target, list_pred)
                 if lst is None:
                     continue
+                if members_below and via_name != "equivalentClass":
+                    continue  # C ⊑ A ⊔ B: drawn whole, as a class expression
                 consumed.add(target)
                 consumed |= _rdf_list_nodes(g, lst)
                 for member in g.items(lst):
-                    if not isinstance(member, URIRef):
-                        continue  # nested restriction / bnode member handled elsewhere
-                    if members_below:
-                        out.append({"sub_iri": str(member), "super_iri": str(cls), "op": op_sym})
+                    if isinstance(member, BNode):
+                        if member in rendered_restrictions:
+                            continue  # its own restriction edge says it already
+                        end = member
+                    elif isinstance(member, URIRef):
+                        end = str(member)
                     else:
-                        out.append({"sub_iri": str(cls), "super_iri": str(member), "op": op_sym})
+                        continue
+                    if members_below:
+                        out.append({"sub": end, "super": str(cls), "op": op_sym})
+                    else:
+                        out.append({"sub": str(cls), "super": end, "op": op_sym})
     return out, consumed
+
+
+# ---------------------------------------------------------------------------
+# Anonymous class expressions
+# ---------------------------------------------------------------------------
+
+# Where an anonymous class expression hangs off a named resource in a way a reader needs to see:
+# a property's domain and range, a class's superclass, equivalent class and disjoint class. A
+# restriction's filler is the fifth place, handled with the restriction's own edge.
+_EXPRESSION_POSITIONS = (RDFS.domain, RDFS.range, RDFS.subClassOf, OWL.equivalentClass,
+                         OWL.disjointWith)
+
+# The predicates that make a blank node a class expression (or a data range) at all.
+_EXPRESSION_PREDICATES = (OWL.unionOf, OWL.intersectionOf, OWL.complementOf, OWL.oneOf,
+                          OWL.onProperty, OWL.onDatatype, OWL.datatypeComplementOf)
+
+_MANCHESTER_FILLED = (("someValuesFrom", "some"), ("allValuesFrom", "only"), ("hasValue", "value"))
+_MANCHESTER_COUNTED = (
+    ("qualifiedCardinality", "exactly"), ("minQualifiedCardinality", "min"),
+    ("maxQualifiedCardinality", "max"), ("cardinality", "exactly"),
+    ("minCardinality", "min"), ("maxCardinality", "max"),
+)
+_MANCHESTER_FACETS = {"minInclusive": ">=", "minExclusive": ">", "maxInclusive": "<=",
+                      "maxExclusive": "<"}
+
+
+def _is_class_expression(node, g: Graph) -> bool:
+    return isinstance(node, BNode) and any(
+        g.value(node, p) is not None for p in _EXPRESSION_PREDICATES)
+
+
+def _needs_parentheses(node, g: Graph) -> bool:
+    """A nested union, intersection or restriction is bracketed; a name, a complement and an
+    enumeration read whole without."""
+    return isinstance(node, BNode) and any(
+        g.value(node, p) is not None for p in (OWL.unionOf, OWL.intersectionOf, OWL.onProperty))
+
+
+def _manchester_property(prop, g: Graph, name) -> str:
+    if isinstance(prop, BNode):
+        inverse = g.value(prop, OWL.inverseOf)
+        if inverse is not None:
+            return f"inverse ({_manchester_property(inverse, g, name)})"
+        return "…"
+    return name(prop, g, True)
+
+
+def _display_name(node, g: Graph, is_property: bool = False) -> str:
+    return resolve_predicate_label(node, g) if is_property else resolve_label(node, g)
+
+
+def _iri_name(node, g: Graph, is_property: bool = False) -> str:  # noqa: ARG001
+    return f"<{node}>"
+
+
+def _manchester(node, g: Graph, name=_display_name, _seen: frozenset = frozenset()) -> str:
+    """An OWL class expression (or data range) in Manchester syntax.
+
+    ``name`` renders a named resource: by default its label, as a reader wants it - so
+    "specifically dependent continuant or (independent continuant and not spatial region)";
+    ``_iri_name`` gives the expression's structure with full IRIs, from which a node's id is
+    made. A shape it does not know reads "anonymous class" rather than a blank node's name.
+    """
+    if isinstance(node, URIRef):
+        return name(node, g)
+    if isinstance(node, Literal):
+        if node.language or node.datatype is None or node.datatype == XSD.string:
+            return f'"{node}"'
+        return str(node)
+    if not isinstance(node, BNode) or node in _seen:
+        return "…"
+    seen = _seen | {node}
+
+    def part(member) -> str:
+        text = _manchester(member, g, name, seen)
+        return f"({text})" if _needs_parentheses(member, g) else text
+
+    for list_pred, word in ((OWL.unionOf, " or "), (OWL.intersectionOf, " and ")):
+        lst = g.value(node, list_pred)
+        if lst is not None:
+            return word.join(part(m) for m in g.items(lst))
+    operand = g.value(node, OWL.complementOf)
+    if operand is not None:
+        return "not " + part(operand)
+    lst = g.value(node, OWL.oneOf)
+    if lst is not None:
+        return "{" + ", ".join(_manchester(m, g, name, seen) for m in g.items(lst)) + "}"
+    prop = g.value(node, OWL.onProperty)
+    if prop is not None:
+        p = _manchester_property(prop, g, name)
+        for local, word in _MANCHESTER_FILLED:
+            filler = g.value(node, OWL[local])
+            if filler is not None:
+                return f"{p} {word} {part(filler)}"
+        if str(g.value(node, OWL.hasSelf)).lower() in ("true", "1"):
+            return f"{p} Self"
+        for local, word in _MANCHESTER_COUNTED:
+            n = g.value(node, OWL[local])
+            if n is not None:
+                filler = g.value(node, OWL.onClass) or g.value(node, OWL.onDataRange)
+                text = f"{p} {word} {n}"
+                return text + (f" {part(filler)}" if filler is not None else "")
+    base = g.value(node, OWL.onDatatype)
+    if base is not None:
+        facets = []
+        lst = g.value(node, OWL.withRestrictions)
+        for facet in (g.items(lst) if lst is not None else ()):
+            for fp, fo in g.predicate_objects(facet):
+                key = str(fp).rsplit("#", 1)[-1]
+                facets.append(f"{_MANCHESTER_FACETS.get(key, key)} {_manchester(fo, g, name, seen)}")
+        return f"{_manchester(base, g, name, seen)}[{', '.join(facets)}]"
+    operand = g.value(node, OWL.datatypeComplementOf)
+    if operand is not None:
+        return "not " + part(operand)
+    return "anonymous class"
+
+
+def _expression_node_data(node: BNode, g: Graph) -> dict:
+    """The node an anonymous class expression is drawn as.
+
+    Labelled with what it says, and named by its structure - with full IRIs, so two expressions
+    that read alike but differ are two nodes - so that the same expression is one node wherever
+    it is used, and keeps its id from build to build: rdflib names a blank node afresh on every
+    parse, and an id taken from that changes the page on every build.
+    """
+    structure = _manchester(node, g, _iri_name)
+    shape, colour = NODE_STYLES["Class expression"]
+    return {
+        "id": "expr_" + hashlib.blake2b(structure.encode("utf-8"), digest_size=8).hexdigest(),
+        "label": _manchester(node, g),
+        "type": "Class expression",
+        "color": colour,
+        "shape": shape,
+        "iri": "",
+        "source": "",
+        "namespace": "",
+        "anonymous": True,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -743,6 +958,11 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     all_ttl = raw_ttl + "\n" + shape_ttl
     namespaces = _extract_namespaces(g, all_ttl)
     obj_props, data_props = _detect_property_types(g)
+    ann_props = {str(s) for s in g.subjects(RDF.type, OWL.AnnotationProperty) if isinstance(s, URIRef)}
+    datatypes = {str(s) for s in g.subjects(RDF.type, RDFS.Datatype) if isinstance(s, URIRef)}
+    # A property's characteristics, collected from its rdf:type statements (step 2) and drawn on
+    # the property itself once every node exists (step 2d).
+    characteristics: Dict[str, Set[str]] = {}
 
     # Compile the predicate policy once (empty sets when no policy given).
     pol = apply_predicate_policy(g, policy)
@@ -753,9 +973,14 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     classes: Set[str] = set()
     for s, _, o in g.triples((None, RDF.type, None)):
         o_str = str(o)
-        if o_str in (str(OWL.Class), str(RDFS.Class)):
+        # A class is named. An anonymous one - a union as a property's domain - is a class
+        # expression, drawn in step 2b'' as what it says; as a class it was a box named by
+        # rdflib's random name for the blank node, with no edge.
+        if o_str in (str(OWL.Class), str(RDFS.Class)) and isinstance(s, URIRef):
             classes.add(str(s))
-        if isinstance(o, URIRef) and o_str not in _IMPLICIT_TOPS:
+        # The type of an individual is a class; OWL's own types - owl:TransitiveProperty,
+        # owl:AllDisjointClasses, owl:Axiom - and rdfs:Datatype describe, and are not.
+        if isinstance(o, URIRef) and o_str not in _IMPLICIT_TOPS and not _is_metamodel(o_str):
             classes.add(o_str)
     for s, _, o in g.triples((None, RDFS.subClassOf, None)):
         if isinstance(s, URIRef):
@@ -773,7 +998,8 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     restrictions = _extract_owl_restrictions(g)
     # Anonymous boolean-class wrappers (owl:intersectionOf / owl:unionOf of named
     # classes) collapse into subClassOf edges to/from their members (step 2b').
-    bool_members, bool_consumed = _extract_boolean_class_members(g)
+    bool_members, bool_consumed = _extract_boolean_class_members(
+        g, {r["bnode"] for r in restrictions})
     # Suppress every blank node a restriction or boolean wrapper consumed: the
     # restriction/wrapper itself plus the RDF-list cells. Drop those from
     # `classes` too so an anonymous wrapper can't leak in as a stray node.
@@ -781,6 +1007,11 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     for r in restrictions:
         restriction_bnodes |= r["consumed"]
     classes -= {str(b) for b in restriction_bnodes}
+
+    # Annotation properties that are nothing else - a punned IRI that is also a class or another
+    # kind of property is drawn as that (step 2 skips what describes the rest).
+    annotation_only = ((ann_props | _BUILTIN_ANNOTATION_PROPERTIES)
+                       - classes - obj_props - data_props)
 
     # -----------------------------------------------------------------------
     # Step 2: Collect nodes and edges
@@ -798,7 +1029,10 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     for s, p, o in g:
         if p in (RDF.first, RDF.rest):
             continue
-        if p == RDF.type and str(o) in _IMPLICIT_TOPS:
+        if p == RDF.type and (str(o) in _IMPLICIT_TOPS or _is_metamodel(str(o))):
+            word = _CHARACTERISTIC_WORDS.get(str(o))
+            if word and isinstance(s, URIRef):
+                characteristics.setdefault(str(s), set()).add(word)
             continue
         # Suppress every triple that touches a restriction bnode -- the
         # restriction is rendered as a single synthesized edge in step 2c
@@ -807,6 +1041,12 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
            (isinstance(o, BNode) and o in restriction_bnodes):
             continue
         if isinstance(s, BNode) or isinstance(o, BNode):
+            continue
+        # An annotation property's own description - its label, its definition - describes the
+        # vocabulary of the annotations, not the ontology, and is not drawn; it drew each one as
+        # an individual (1,047 nodes over OntoBoard's library). Used on a node, or pointed at, it
+        # is still drawn.
+        if isinstance(s, URIRef) and str(s) in annotation_only:
             continue
 
         p_iri = str(p)
@@ -842,7 +1082,7 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
         if s_id not in nodes and isinstance(s, URIRef):
             s_str = str(s)
             source_name, color = detect_source(s_str)
-            node_type = _node_kind(s_str, classes, obj_props, data_props)
+            node_type = _node_kind(s_str, classes, obj_props, data_props, ann_props, datatypes)
             shape = NODE_STYLES[node_type][0]
             if node_type != "Class":
                 color = NODE_STYLES[node_type][1]
@@ -864,7 +1104,7 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
             if o_id not in nodes:
                 o_str = str(o)
                 source_name, color = detect_source(o_str)
-                node_type = _node_kind(o_str, classes, obj_props, data_props)
+                node_type = _node_kind(o_str, classes, obj_props, data_props, ann_props, datatypes)
                 shape = NODE_STYLES[node_type][0]
                 if node_type != "Class":
                     color = NODE_STYLES[node_type][1]
@@ -958,7 +1198,7 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
         if subj_id in nodes:
             continue
         source_name, color = detect_source(subj_iri)
-        node_type = _node_kind(subj_iri, classes, obj_props, data_props)
+        node_type = _node_kind(subj_iri, classes, obj_props, data_props, ann_props, datatypes)
         shape = NODE_STYLES[node_type][0]
         if node_type != "Class":
             color = NODE_STYLES[node_type][1]
@@ -1011,12 +1251,43 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     # with the operator so a reader sees the defined-class structure instead of
     # a disconnected blank node.
     # -----------------------------------------------------------------------
+    def _ensure_expression(node: BNode) -> str:
+        data = _expression_node_data(node, g)
+        if data["id"] not in nodes:
+            nodes[data["id"]] = {"data": data}
+        return data["id"]
+
+    def _ensure_named(res: URIRef) -> str:
+        rid = _node_id(res)
+        if rid not in nodes:
+            r_str = str(res)
+            source_name, color = detect_source(r_str)
+            node_type = _node_kind(r_str, classes, obj_props, data_props, ann_props, datatypes)
+            if node_type != "Class":
+                color = NODE_STYLES[node_type][1]
+            nodes[rid] = {
+                "data": {
+                    "id": rid,
+                    "label": resolve_label(res, g),
+                    "type": node_type,
+                    "color": color,
+                    "shape": NODE_STYLES[node_type][0],
+                    "iri": r_str,
+                    "source": source_name,
+                    "namespace": _ns_for_uri(r_str, namespaces),
+                }
+            }
+        return rid
+
     _bool_style = EDGE_STYLES["subclass"]
     for be in bool_members:
-        sub_id = _node_id(URIRef(be["sub_iri"]))
-        sup_id = _node_id(URIRef(be["super_iri"]))
-        if sub_id not in nodes or sup_id not in nodes:
-            continue  # endpoints are named classes, materialised in step 2b
+        ends = (be["sub"], be["super"])
+        # Named endpoints are classes, materialised in step 2b; an anonymous member is drawn as
+        # a class expression - but only for an edge that will be drawn.
+        if any(not isinstance(end, BNode) and _node_id(URIRef(end)) not in nodes for end in ends):
+            continue
+        sub_id, sup_id = (_ensure_expression(end) if isinstance(end, BNode)
+                          else _node_id(URIRef(end)) for end in ends)
         edges.append({
             "data": {
                 "id": f"be_{len(edges)}",
@@ -1032,6 +1303,45 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
                 "edgeWidth": _bool_style[3],
             }
         })
+
+    # -----------------------------------------------------------------------
+    # Step 2b'': Anonymous class expressions where a named resource states them: a
+    # property's domain or range, a class's superclass, equivalent or disjoint class.
+    # Each is one node labelled in Manchester syntax - "specifically dependent continuant
+    # or (independent continuant and not spatial region)" - shared by every axiom that
+    # states the same expression, and joined to the resource by the axiom's own edge.
+    # Restrictions and boolean wrappers drawn above (restriction_bnodes) are left to them.
+    # -----------------------------------------------------------------------
+    for pos_pred in _EXPRESSION_POSITIONS:
+        for s, _, o in g.triples((None, pos_pred, None)):
+            if not isinstance(s, URIRef) or o in restriction_bnodes:
+                continue
+            if not _is_class_expression(o, g):
+                continue
+            if _policy_matches(str(pos_pred), pol["hide"], pol["hide_prefixes"]):
+                continue
+            s_id = _ensure_named(s)
+            expr_id = _ensure_expression(o)
+            edge_key = (s_id, str(pos_pred), expr_id)
+            if edge_key in seen_edges:
+                continue
+            seen_edges.add(edge_key)
+            edge_type = "subclass" if pos_pred == RDFS.subClassOf else "object-property"
+            style = EDGE_STYLES[edge_type]
+            edges.append({
+                "data": {
+                    "id": f"x_{len(edges)}",
+                    "source": s_id,
+                    "target": expr_id,
+                    "label": resolve_predicate_label(pos_pred, g),
+                    "iri": str(pos_pred),
+                    "edgeType": edge_type,
+                    "lineStyle": style[0],
+                    "lineColor": style[1],
+                    "arrowShape": style[2],
+                    "edgeWidth": style[3],
+                }
+            })
 
     # -----------------------------------------------------------------------
     # Step 2c: Materialise one synthetic edge per OWL restriction.
@@ -1071,7 +1381,7 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
             target_id = _node_id(URIRef(filler_iri))
             if target_id not in nodes:
                 source_name, color = detect_source(filler_iri)
-                node_type = _node_kind(filler_iri, classes, obj_props, data_props)
+                node_type = _node_kind(filler_iri, classes, obj_props, data_props, ann_props, datatypes)
                 shape = NODE_STYLES[node_type][0]
                 if node_type != "Class":
                     color = NODE_STYLES[node_type][1]
@@ -1087,6 +1397,9 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
                         "namespace": _ns_for_uri(filler_iri, namespaces),
                     }
                 }
+        elif r.get("filler_bnode") is not None:
+            # ∃ has part.(A ⊔ B): the filler is a class expression, drawn as its own node.
+            target_id = _ensure_expression(r["filler_bnode"])
         elif filler_label is not None:
             # owl:hasValue with a literal target — represent as a Literal node.
             lit_id = _literal_id(src_id, r["predicate_iri"], filler_label)
@@ -1147,6 +1460,19 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
                 "edgeWidth": style[3],
             }
         })
+
+    # -----------------------------------------------------------------------
+    # Step 2d: A property's characteristics on the property, as WebVOWL writes them -
+    # "part of (transitive)" - in Protégé's order, and in its data for a reader of the JSON.
+    # They used to be an rdf:type edge to an "owl:TransitiveProperty" class.
+    # -----------------------------------------------------------------------
+    for prop_iri, words in characteristics.items():
+        node = nodes.get(_node_id(URIRef(prop_iri)))
+        if node is None:
+            continue  # a property drawn nowhere carries nothing to show
+        ordered = [word for _, word in _CHARACTERISTICS if word in words]
+        node["data"]["characteristics"] = ordered
+        node["data"]["label"] = f'{node["data"]["label"]} ({", ".join(ordered)})'
 
     # -----------------------------------------------------------------------
     # Step 3: Extract SHACL constraints
@@ -1835,7 +2161,9 @@ def _extract_ontology_metadata(g: Graph) -> dict:
     if subject is None:
         return {}
 
-    meta = {"iri": str(subject)}
+    # An ontology header without an IRI - `[ rdf:type owl:Ontology ; dcterms:title ... ]` - still
+    # has a title and a licence worth citing, but no IRI: not rdflib's name for the blank node.
+    meta = {"iri": str(subject) if isinstance(subject, URIRef) else ""}
 
     for field, preds in _METADATA_FIELDS.items():
         for pred in preds:
@@ -3010,10 +3338,17 @@ def _detect_smells(
         if list(g.triples((None, lp, None))):
             has_license = True; break
     if onto_iris and not has_license:
+        onto = onto_iris[0]
+        if isinstance(onto, URIRef):
+            onto_entity = {"iri": str(onto), "label": label(str(onto))}
+        else:
+            # A header without an IRI is named by its title, not by a blank node's name.
+            title = g.value(onto, URIRef("http://purl.org/dc/terms/title")) or g.value(onto, RDFS.label)
+            onto_entity = {"iri": "", "label": str(title) if title else "the ontology (no IRI)"}
         findings.append({
             **SMELL_CATALOG["no-license"],
             "id": "no-license",
-            "entities": [{"iri": str(onto_iris[0]), "label": label(str(onto_iris[0]))}],
+            "entities": [onto_entity],
             "suggestion": "Add `dcterms:license <license-iri> .` to the ontology declaration.",
         })
 

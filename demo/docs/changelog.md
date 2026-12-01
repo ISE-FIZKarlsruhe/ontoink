@@ -6,6 +6,18 @@ All notable changes to OntoInk are documented here. This project follows [Semant
 
 ---
 
+## [0.8.1] - 2026-12-01
+
+### Fixed — things drawn that the ontology does not have
+
+- **Anonymous classes are drawn as what they say.** A union as a property's domain, such as BFO's *specifically dependent continuant or (independent continuant and not spatial region)*, was a box named by a blank node, with no edge and a new name on every build. It is now one node labelled in Manchester syntax, joined to the property by its domain or range edge. The same goes for a class's superclass, equivalent class and disjoint class, and for a restriction's filler.
+- **A restriction on a class expression** points at the expression, not back at its own class.
+- **A superclass union** (`C ⊑ A ⊔ B`) is no longer drawn as A and B below C.
+- **Property characteristics ride on the property** — *part of (transitive)* — rather than being drawn as a class `owl:TransitiveProperty` with an edge from every property that has it. `owl:AllDisjointClasses`, `owl:Axiom`, `owl:AllDifferent` and `rdfs:Datatype` are no longer drawn as classes.
+- **Annotation properties are no longer drawn as individuals.** A file's own description of the annotation properties it uses is left out of the graph, as WebVOWL and Protégé leave it out.
+- **Datatypes, `owl:Thing` and the top properties** are drawn as datatypes, a class and properties, not as individuals.
+- **An ontology without an IRI** no longer shows a blank node's name as its IRI, in the metadata panel or in the *No License Declared* smell.
+
 ## [0.8.0] - 2026-11-04
 
 ### Added — a layout for large ontologies, and views that survive a refresh

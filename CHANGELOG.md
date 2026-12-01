@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.8.1] - 2026-12-01
+
+### Fixed — anonymous classes were drawn as classes named by a blank node
+
+- **An anonymous class expression became a box named by rdflib's name for its blank node.** Reported against OntoBoard's pattern page for BFO 2020's specific dependence and inherence, which showed ten classes such as `nc2958dc181e548f287957730f1da4777b11`, none with an edge. They were the domains and ranges BFO writes as anonymous classes, such as *specifically dependent continuant or (independent continuant and not spatial region)*. Every subject typed `owl:Class` went into `classes`, blank nodes included, while the triple walk skips every triple that touches a blank node. The name changed on every build, and the metrics and smells counted each box as an orphan class, a class without a label and a lazy class. Over the 322 pattern and example files of OntoBoard's library: 132 such boxes in 35 files.
+- **A class expression is now drawn as what it says**, as one `Class expression` node labelled in Manchester syntax, wherever a reader needs it: a property's domain and range, a class's superclass, equivalent class and disjoint class, and a restriction's filler. The same expression is one node wherever it is used. Its id is made from its structure, with full IRIs, so it is the same on every build and two expressions that only read alike stay apart. A nested expression is part of its parent's label. 104 such nodes over the same library.
+- **A restriction whose filler is a class expression pointed back at its own class.** `C ⊑ ∃ has part.(A ⊔ B)` was drawn as a self-loop, which reads as a cardinality restriction; it now points at the expression. The ∃/∀ self-loops over the library fell from 85 to 49, each of them a class restricted to itself.
+- **`C ⊑ A ⊔ B` was drawn as A ⊑ C and B ⊑ C**, which the ontology does not say. Only an equivalent union (`C ≡ A ⊔ B`) puts its members below the class; a superclass union is drawn whole, as an expression. An anonymous member of an equivalent union or an intersection is drawn as an expression too, rather than dropped.
+- **An ontology header without an IRI** (`[ rdf:type owl:Ontology ; dcterms:title … ]`) gave the metadata panel a blank node's name as the ontology's IRI, and the *No License Declared* smell a blank node's name as the ontology. The IRI is now empty, and the smell names the ontology by its title. Five of OntoBoard's files have one.
+
+### Fixed — OWL's own vocabulary was drawn as the ontology's classes and individuals
+
+- **Property characteristics were classes.** `owl:TransitiveProperty`, `owl:FunctionalProperty` and the other five were drawn as classes, with an `rdf:type` edge from every property that has them: 28 of OntoBoard's files each for the first two. They now ride on the property, as WebVOWL writes them — *part of (transitive)* — in Protégé's order, and in the node's `characteristics`. 172 properties over the library.
+- **`owl:AllDisjointClasses`, `owl:Axiom`, `owl:AllDifferent` and `rdfs:Datatype` were classes**, the first three with no edge at all: step 1 took the type of every resource for a class. OWL's and RDF Schema's own types describe a resource and are not drawn.
+- **Annotation properties were individuals** — the report "it also shows all the individuals that are type of annotation properties, which we don't want". A file that declares the annotation properties it uses, with a label or a definition, drew each one as an individual: 1,047 nodes over the library. Their own description is not drawn any more, as WebVOWL and Protégé's graph views do not draw it; an annotation property something points at is drawn, as an `AnnotationProperty` node. OWL 2's built-in ones, such as `rdfs:label` and `owl:versionInfo`, count whether a file declares them or not. A punned IRI that is also a class or another property is drawn as that.
+- **Datatypes, `owl:Thing` and the top properties were individuals.** `rdfs:Literal`, `owl:real` and the XSD types are `Datatype` nodes, `owl:Thing` and `owl:Nothing` are classes, and `owl:topObjectProperty` and `owl:topDataProperty` are properties.
+
+Over OntoBoard's library, 162 of the 322 graphs change: 16,670 nodes become 14,433, 2,549 classes 2,337 and 2,786 individuals 1,681.
+
+### Added
+
+- `NODE_STYLES` has `Class expression` (a pale rounded rectangle) and `AnnotationProperty` (a violet hexagon). The browser code is unchanged: both are drawn with their own shape and colour, listed in the legend, and shown with the instances under **Show ▾**, as property nodes already are.
+- `tests/test_anonymous_classes.py` (18 tests) and `tests/test_owl_vocabulary_nodes.py` (16).
+
 ## [0.8.0] - 2026-11-04
 
 ### Fixed — a 168-concept SKOS vocabulary rendered 1.4 million pixels wide ([#7](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/7))
