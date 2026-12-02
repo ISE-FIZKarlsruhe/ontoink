@@ -1642,6 +1642,11 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
         "prefixAdvice": prefix_advice,
     }
 
+    # A fence that asked for the label triples (#10) says so to the page: the editor's Update
+    # graph builds in the browser and draws them too. Only then, so the default output is as it was.
+    if pol["show_label_triples"]:
+        result["showLabelTriples"] = True
+
     # Defensive fold pass: any folded literal that slipped through
     # (e.g. via the OWL-restriction filler literal branch) is uniformly
     # moved into node_badges, matching edges dropped, orphan literals pruned.

@@ -6,6 +6,21 @@ All notable changes to OntoInk are documented here. This project follows [Semant
 
 ---
 
+## [0.8.2] - 2026-12-02
+
+### Fixed — nothing in the graph lies on anything else
+
+- **Nodes no longer overlap.** After every layout, nodes that overlap, labels included, are moved apart as little as they can be, and a row stays a row. Nodes you placed by hand stay where you put them.
+- **Edge labels keep off the nodes and off each other.** Each label slides along its own edge to a free place. Where its edge has none, the label is hidden until you hover over the edge or select it. On short edges, as in Stratified, many labels are hidden this way.
+- **The Legend, the Prefixes and the minimap no longer cover the drawing.** After every layout and on **Fit**, the graph is fitted into the space they leave free, including where you dragged them. A page opens that way too.
+- **Exported pictures look like the page.** A PNG or SVG is the canvas as you see it, with the Legend and the Prefixes where they lie on it, at the same size against the drawing. A drawing that does not fit is fitted around them first, and your view comes back after. The Legend shows each kind's own colour, and the SVG's Legend has every kind's icon.
+- **The playground draws a label once** ([#10](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/10)), as 0.8.1 said it did. So does *Update graph*.
+
+### Added
+
+- **Each graph says which OntoInk drew it**, at the right of its toolbar, with a link to that version's release notes.
+- **[Bioregistry Prefixes](examples/bioregistry-prefixes.md)**, an example of the prefix advice.
+
 ## [0.8.1] - 2026-12-01
 
 ### Fixed — things drawn that the ontology does not have

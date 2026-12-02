@@ -1,5 +1,72 @@
 # Changelog
 
+## [0.8.2] - 2026-12-02
+
+### Fixed — things in the graph lay on each other
+
+Reported for the Stratified layout and its settings: nodes on nodes, edge labels on nodes, and the panels over the drawing.
+
+- **A node shown again after it was hidden was laid out as a point.** A Stratified fold or a *Show* change hides nodes, and Cytoscape kept a hidden node's last measured size as current. The node came back 1 × 1, which the next layout placed as a point, on its neighbours. `_measureLabels` now measures every node afresh before each layout (`_runLayout`, `_runStratified`). On OntoBoard's BFO dependence pattern, Dagre after Stratified went from 19 overlapping node pairs to 2.
+- **Every layout ends by moving overlapping nodes apart.**
+  - Cytoscape's own layouts (Tree, Grid, Circle, Concentric and Force) size a node by its shape and not its label. Any layout overlaps once a size it was given is wrong.
+  - `_afterLayout` now runs `_removeOverlaps` once the pinned nodes are back. It applies Dwyer, Marriott and Stuckey's node overlap removal (*Fast Node Overlap Removal*, Graph Drawing 2005) to each node's box with its label, as drawn.
+  - Nodes in one row, or for which sideways is the shorter way, are kept apart along x. Then every two still overlapping are kept apart along y, which leaves none.
+  - `_separateBoxes` makes each pass's separation constraints with a scan line. `_solveSeparation`, the paper's satisfy_VPSC, moves the boxes as little as it can.
+  - A pinned node is fixed. A cluster's members are moved apart inside it first; then the cluster moves as one box, with everything it holds, and a cluster holding a pinned node stays.
+  - It runs up to 3,000 nodes. The five worst inputs of 3,000 nodes take 0.12 to 0.41 s each, with none left overlapping.
+  - A first try pushed pairs half apart until none overlapped. It took 17 s on a column of 3,000 nodes and still left 8,909 pairs overlapping.
+- **Edge labels lay on nodes and on each other.**
+  - `_placeEdgeLabels` gives each edge label the nearest place along its own edge that covers no node and no label placed before it. The labels with the least room go first (`_placeLabels`).
+  - It runs after every layout, after a style switch and when a node is dropped.
+  - Where its edge has no such place, the label is tucked away: hidden until its edge is hovered or selected.
+  - The edge's data carries the decision (`oiLabelMx`, `oiLabelMy`, `oiLabelTucked`, `oiLabelPeek`). Two rules in `_viewOverlayRules`, which every style preset gets, draw it.
+  - Cytoscape's `removeData` leaves an element's style as it was, so the placing refreshes it. Without that, a label tucked once stayed hidden.
+- **The Legend, the Prefixes and the minimap covered nodes.**
+  - Every layout's fit, and **Fit**, now fit the drawing into the part of the canvas the panels leave free, where they are (`_fitViewport`, `_fitFree`).
+  - `changeLayout` rebuilds the Legend and the Prefixes before it lays out, since a still layout fits before it returns, and the rebuild shows a closed panel again.
+  - A page's first layout, in `_finishBoot`, ran before the panels were built, and OntoBoard's BFO pattern opened with the Legend over its last node. `_refitAroundPanels` fits it again once they are, in `initGraph` and in `playground`, unless the view brought back the reader's own viewport.
+  - `autoFocusLargeGraph` (the opening focus for graphs of more than 30 nodes) and `resetFocus` (its **Show All**) fit through `_fitFree` too.
+
+Measured on seven graphs - OntoBoard's BFO dependence pattern and its worked example, OntoInk's three reasoning examples, the playground's sample and the new Bioregistry example - each laid out in 18 steps: every layout at its defaults and at its tightest spacing, and Stratified with its gaps at their least and its readability floor off.
+
+| Over all 126 steps | 0.8.1 | 0.8.2 |
+|---|---:|---:|
+| Overlapping node pairs | 843 | 0 |
+| Edge labels on another node | 1,485 | 0 |
+| Edge labels on their own edge's ends | 1,007 | 0 |
+| Edge labels on another label | 1,048 | 0 |
+| Nodes under a panel | 217 | 0 |
+| Edge labels tucked away | 0 | 773 of 1,579 |
+
+At Stratified's default settings, 69% of those graphs' edge labels are tucked. A label turned with a vertical edge is about 90 px long, and the levels are 34 px apart.
+
+### Fixed — exported pictures did not look like the page
+
+Reported: in a downloaded PNG, the Legend and the Prefixes came out small, or not as the page shows them.
+
+- **The PNG was the whole drawing** (`cy.png({full: true})`) at twice its own size and more, with the boxes at their page size in a margin below it. The further the page showed the drawing zoomed out, the smaller the boxes came out against it. `exportSVG` put them below the canvas too.
+- **Both exports are now the canvas as the page shows it** (`full: false`), with the Legend and the Prefixes where they lie on it (`_panelRects`), at one scale.
+  - A drawing cut by the canvas's edge, or with something under a panel (`_cutOrCovered`), is fitted around the panels first, as **Fit** does (`_exportFit`), and the reader's viewport is given back after.
+  - The minimap is hidden for the export, so that fit may use its corner.
+- **The PNG's scale** (`_exportViewScale`) puts the canvas's long edge near `EXPORT_TARGET_PX` and the drawing at no less than twice its own size. The browser's canvas limits are rounded down, so a rounded scale cannot pass them. `ontoink.exportPNG(id, scale)` still takes a scale, now of the canvas.
+- **`drawLegendBox` and `drawNsBox` end a box just below its last row**, or at the page's height if that is more. A formula ended the Legend's box 48 px below its last row, and the page's height alone would cut the rows a panel scrolls.
+- **`getLiveStyles` takes a kind's colour from its first node that no view restyles** (not a tile, not folded, not selected), and from any node only if there is no other. The last node used to decide. When it was a folded Stratified tile, classes were pale blue in the Legend of every export, and on the page once its Legend was built again.
+- **The SVG's Legend draws every kind's icon with the page's own `shapeIconSvg` and `arrowIconSvg`.** It drew none for object properties or class expressions.
+
+### Fixed — the playground and Update graph drew a label twice ([#10](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/10))
+
+- **0.8.1 drew a label once only where the Python builder draws.** The playground and *Update graph* build their graph in the browser, and still drew every `rdfs:label` as a literal beside its node: in the playground, "Alice", "Bob" and "Acme Corp" twice each. `_playgroundGraph`, lifted out of `playground()`, and `updateGraph` now draw it once too.
+- `updateGraph` honours `showLabelTriples`, which `ttl_parser` writes into the page when a fence's `predicates: {show_label_triples: true}` asks for the triples.
+- 0.8.1's notes said the playground drew a label once. It did not.
+
+### Added
+
+- **Which OntoInk drew the graph.** Each graph's toolbar ends with a muted *OntoInk 0.8.2*, which links to that version's release notes (`_versionTagHtml`, and `_stampVersion` in `_bootView`). The version is the one `plugin.py` stamps on the page.
+- **Examples → Bioregistry Prefixes.** A water sample whose prefixes carry Bioregistry's advice in the prefix legend: `rdfs:` under `https`, `terms:` and `chebi:`.
+- **New tests:**
+  - `tests/test_separate_overlaps.py` (19), `tests/test_edge_label_places.py` (21), `tests/test_fit_around_panels.py` (15) and `tests/test_export_like_the_page.py` (17). Each runs the pure parts under Node, and the separation's clusters and pins, and the label rules, on a headless Cytoscape;
+  - `tests/test_layout_label_sizes.py` (3), `tests/test_version_tag.py` (5) and `tests/test_playground_label_triples.py` (6), and one more in `tests/test_label_triples.py`.
+
 ## [0.8.1] - 2026-12-01
 
 ### Fixed — anonymous classes were drawn as classes named by a blank node

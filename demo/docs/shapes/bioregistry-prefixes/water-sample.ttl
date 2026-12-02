@@ -1,0 +1,13 @@
+@prefix ex:    <http://example.org/lab/> .
+@prefix rdfs:  <https://www.w3.org/2000/01/rdf-schema#> .
+@prefix terms: <http://purl.org/dc/terms/> .
+@prefix chebi: <http://purl.obolibrary.org/obo/CHEBI_> .
+
+ex:Sample a <http://www.w3.org/2002/07/owl#Class> .
+
+ex:sample42 a ex:Sample ;
+    rdfs:label "Sample 42" ;
+    terms:title "Tap water, Karlsruhe" ;
+    ex:madeOf chebi:15377 .
+
+chebi:15377 rdfs:label "water" .

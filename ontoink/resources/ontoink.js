@@ -114,7 +114,10 @@ var ontoink = (function () {
     var boxW = domW ? domW*s : 300*s;
     // Match CSS: .ov-overlay-head font 12px, .ov-oentry font 11px, .ov-overlay-col-title 9px
     var pad = 12*s, row = 22*s, iconSz = 16*s, gap = 8*s, r = 10*s;
-    var boxH = domH ? domH*s : pad*2 + row*(maxRows+2) + row*0.6;
+    // As tall as on the page, or as the rows need if that is more (0.8.2): a box drawn by a formula
+    // ended 48 px below its last row, and one drawn at the page's height cut the rows it scrolls.
+    var contentH = pad + row + 2*s + row*0.8 + Math.max(0, maxRows - 1)*row*0.85 + 14*s + pad*0.5;
+    var boxH = Math.max(domH ? domH*s : 0, contentH);
 
     // Background
     drawRoundRect(ctx, x, y, boxW, boxH, r);
@@ -218,7 +221,9 @@ var ontoink = (function () {
     // Match CSS: .ov-overlay-head 12px, .ov-ns-tag 10px, .ov-ns-tag b bold
     var pad = 10*s, row = 18*s, r = 10*s;
     var boxW = domW ? domW*s : 300*s;
-    var boxH = domH ? domH*s : pad*2 + row*(keys.length+1);
+    // As tall as on the page, or as the rows need if that is more (0.8.2), as the Legend's box.
+    var contentH = pad + row + 2*s + Math.max(0, keys.length - 1)*row*0.85 + 13*s + pad*0.5;
+    var boxH = Math.max(domH ? domH*s : 0, contentH);
 
     drawRoundRect(ctx, x, y, boxW, boxH, r);
     ctx.fillStyle = "rgba(255,255,255,0.95)"; ctx.fill();
@@ -2752,17 +2757,27 @@ var ontoink = (function () {
     if (!inst || !inst.cy) return null;
     var typeColors = {}, typeShapes = {};
     var edgeColors = {}, edgeLineStyles = {}, edgeArrows = {};
+    // A kind's own look, not a view's (0.8.2): the last node of a kind used to decide, and when it was a
+    // folded Stratified tile the Legend and the exports said classes are pale blue. The first node of
+    // a kind that no view restyles decides; a kind with no such node keeps what its nodes show.
+    var ownNode = {}, ownEdge = {};
     inst.cy.nodes().forEach(function(n) {
       var d = n.data();
       if (!d.type) return;
+      var own = !(n.hasClass("oi-tile") || n.hasClass("oi-fold-tile") || n.hasClass("oi-folded") || n.selected());
+      if (ownNode[d.type] || (!own && typeColors[d.type] !== undefined)) return;
       typeColors[d.type] = n.style("background-color") || d.color;
       typeShapes[d.type] = n.style("shape") || d.shape || "rectangle";
+      if (own) ownNode[d.type] = true;
     });
     inst.cy.edges().forEach(function(e) {
       var et = e.data("edgeType"); if (!et) return;
+      var own = !e.selected();
+      if (ownEdge[et] || (!own && edgeColors[et] !== undefined)) return;
       edgeColors[et] = e.style("line-color");
       edgeLineStyles[et] = e.style("line-style");
       edgeArrows[et] = e.style("target-arrow-shape");
+      if (own) ownEdge[et] = true;
     });
     return { typeColors: typeColors, typeShapes: typeShapes,
              edgeColors: edgeColors, edgeLineStyles: edgeLineStyles, edgeArrows: edgeArrows };
@@ -3127,6 +3142,7 @@ var ontoink = (function () {
     buildLegendOverlay(container, data);
     buildNsOverlay(container, data);
     initMinimap(containerId, cy);
+    _refitAroundPanels(containerId);
     // Stratified is built to make the whole overview readable, and a saved
     // view brings back the reader's own zoom: dimming everything but one
     // neighbourhood would undo both.
@@ -3569,6 +3585,9 @@ var ontoink = (function () {
       // other (rendered) triples or, for restriction-defined classes, from
       // pushRestrictionEdges below — matching the build-time Python parser.
       if(t.p===RT&&IMPLICIT_TOPS[t.o])return;
+      // #10: the label is the node's name, not drawn again beside it (see _playgroundGraph) -
+      // unless the fence asked for the label triples, `predicates: {show_label_triples: true}`.
+      if(t.p===RL&&t.o[0]==='"'&&!inst.data.showLabelTriples){en(t.s);return;}
       if(t.p===RL){var li="lit_"+Math.abs(hashStr(t.s+t.p+t.o))%999999;if(!nodes[li])nodes[li]={data:{id:li,label:litVal(t.o),type:"Literal",color:"#93D053",shape:"ellipse",iri:"",source:"",namespace:""}};en(t.s);edges.push({data:{id:"e_"+edges.length,source:t.s,target:li,label:uriLabel(t.p,pf),iri:t.p,edgeType:"data-property"}});return;}
       en(t.s);if(t.o[0]==='"'){var li2="lit_"+Math.abs(hashStr(t.s+t.p+t.o))%999999;if(!nodes[li2])nodes[li2]={data:{id:li2,label:litVal(t.o),type:"Literal",color:"#93D053",shape:"ellipse",iri:"",source:"",namespace:""}};edges.push({data:{id:"e_"+edges.length,source:t.s,target:li2,label:uriLabel(t.p,pf),iri:t.p,edgeType:"data-property"}});}
       else{en(t.o);var et=t.p===RT?"rdf-type":t.p===SC?"subclass":"object-property";var sm=null;(inst.data.shacl||[]).forEach(function(c){if(c.path===t.p)sm=c;});
@@ -5322,7 +5341,7 @@ var ontoink = (function () {
 
   function zoomIn(id){var cy=instances[id]?.cy;if(cy)cy.zoom({level:cy.zoom()*1.25,renderedPosition:{x:cy.width()/2,y:cy.height()/2}});}
   function zoomOut(id){var cy=instances[id]?.cy;if(cy)cy.zoom({level:cy.zoom()/1.25,renderedPosition:{x:cy.width()/2,y:cy.height()/2}});}
-  function fit(id){var cy=instances[id]?.cy;if(cy){_ensureFitZoom(cy);cy.fit(_shownEles(cy),30);}}
+  function fit(id){var cy=instances[id]?.cy;if(cy){_ensureFitZoom(cy);_fitFree(id,_shownEles(cy),30,false);}}
   function fullscreen(id){var el=document.getElementById(id);if(document.fullscreenElement===el)document.exitFullscreen();else el.requestFullscreen().catch(function(){});}
 
   // ── Export ─────────────────────────────────────────────────────────────
@@ -5385,20 +5404,95 @@ var ontoink = (function () {
     return Math.max(0.25, Math.round(s * 100) / 100);
   }
 
+  // ── Exports like the page (0.8.2) ──────────────────────────────────────
+  //
+  // Reported: the Legend and the Prefixes came out small, or not as the page shows them. The PNG was
+  // the whole drawing at twice its own size and more, with the boxes at their page size in a margin
+  // below it, so the further the page showed the drawing zoomed out, the smaller its boxes came out;
+  // the SVG put them below the canvas too. Both are now the canvas as the page shows it, with the
+  // Legend and the Prefixes where they lie on it, at one scale.
+
+  // The Legend, the Prefixes and the minimap where they lie on the canvas now - shown, and where the
+  // reader may have dragged them - as { x, y, w, h } in canvas pixels, or null when not shown.
+  function _panelRects(id) {
+    var inst = instances[id], cy = inst && inst.cy, c = document.getElementById(id);
+    var out = { legend: null, prefixes: null, minimap: null }, host = cy && cy.container();
+    if (!c || !host || typeof getComputedStyle !== "function") return out;
+    var at = host.getBoundingClientRect();
+    [["legend", ".ov-legend-overlay"], ["prefixes", ".ov-ns-overlay"], ["minimap", ".ov-minimap"]].forEach(function (p) {
+      var el = c.querySelector(p[1]); if (!el) return;
+      var r = el.getBoundingClientRect(), st = getComputedStyle(el);
+      if (st.display === "none" || st.visibility === "hidden" || !(r.width > 0 && r.height > 0)) return;
+      out[p[0]] = { x: r.left - at.left, y: r.top - at.top, w: r.width, h: r.height };
+    });
+    return out;
+  }
+  function _panelBoxes(id) {
+    var p = _panelRects(id), out = [];
+    ["legend", "prefixes", "minimap"].forEach(function (k) {
+      var r = p[k]; if (r) out.push({ x1: r.x, y1: r.y, x2: r.x + r.w, y2: r.y + r.h });
+    });
+    return out;
+  }
+
+  // Whether a drawing is cut by the canvas's edge or has something under a panel: boxes and panels as
+  // { x1, y1, x2, y2 } in canvas pixels. Pure: tests/test_export_like_the_page.py runs it under Node.
+  function _cutOrCovered(boxes, W, H, panels) {
+    return boxes.some(function (b) {
+      if (b.x1 < -1 || b.y1 < -1 || b.x2 > W + 1 || b.y2 > H + 1) return true;
+      return (panels || []).some(function (p) { return b.x1 < p.x2 && p.x1 < b.x2 && b.y1 < p.y2 && p.y1 < b.y2; });
+    });
+  }
+
+  // Before an export: a drawing cut by the canvas's edge, or with something under a panel, is fitted
+  // around the panels as Fit does. The reader's viewport is returned, to be given back after; null
+  // when the view stays as it is.
+  function _exportFit(id) {
+    var inst = instances[id], cy = inst && inst.cy;
+    if (!cy) return null;
+    var shown = _shownEles(cy), boxes = [];
+    shown.forEach(function (e) {
+      var b = e.renderedBoundingBox({ includeLabels: true, includeOverlays: false });
+      if (b.w > 0 || b.h > 0) boxes.push({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2 });
+    });
+    if (!_cutOrCovered(boxes, cy.width(), cy.height(), _panelBoxes(id))) return null;
+    var keep = { zoom: cy.zoom(), pan: { x: cy.pan().x, y: cy.pan().y } };
+    _fitFree(id, shown, 30, false);
+    return keep;
+  }
+
+  // The PNG's resolution for the canvas as shown: its long edge near EXPORT_TARGET_PX and the drawing
+  // in it at no less than twice its own size, within the browser's canvas limits, which are rounded
+  // down. In cy.png's units: its bitmap is the canvas's size x scale x the renderer's pixel ratio.
+  // A scale asked for is used as it is. Pure, for the tests.
+  function _exportViewScale(W, H, zoom, pr, requested) {
+    if (requested != null && requested !== "") {
+      var forced = parseFloat(requested);
+      if (isFinite(forced) && forced > 0) return forced;
+    }
+    pr = pr > 0 ? pr : 1; zoom = zoom > 0 ? zoom : 1;
+    var w = Math.max(1, W), h = Math.max(1, H), long = Math.max(w, h);
+    var s = Math.round(Math.max(EXPORT_TARGET_PX / (long * pr), 2 / (zoom * pr)) * 100) / 100;
+    s = Math.min(s, Math.floor(EXPORT_MAX_SIDE / (long * pr) * 100) / 100,
+                 Math.floor(Math.sqrt(EXPORT_MAX_AREA / (w * h * pr * pr)) * 100) / 100);
+    return isFinite(s) && s > 0 ? Math.max(0.25, s) : 1 / pr;
+  }
+
   // `scale` is optional: omit it for the automatic high-resolution pick, or
   // pass a number (ontoink.exportPNG('id', 4)) to force one.
   function exportPNG(id, scale){
     var inst=instances[id];if(!inst)return;
     var cy=inst.cy;
     var c=document.getElementById(id);
-    scale=_exportScale(cy, scale);
 
-    // Hide minimap during export
+    // The canvas as the page shows it (full:false). The minimap is not drawn, so the fit before it may
+    // use its corner; the reader's viewport comes back after.
     var minimap=c.querySelector(".ov-minimap"); if(minimap)minimap.style.visibility="hidden";
-
-    // full:true = the whole graph (nothing cut). The legend/prefixes are then
-    // placed in a clean margin BELOW so they never cover any nodes.
-    var graphUrl=cy.png({scale:scale,bg:"#ffffff",full:true});
+    var restore=_exportFit(id);
+    var panels=_panelRects(id), W=cy.width();
+    scale=_exportViewScale(W, cy.height(), cy.zoom(), _effectivePixelRatio(cy), scale);
+    var graphUrl=cy.png({scale:scale,bg:"#ffffff",full:false});
+    if(restore)cy.viewport(restore);
     if(minimap)minimap.style.visibility="";
 
     // Build export data with live colors / shapes / edge styles for the legend
@@ -5432,45 +5526,26 @@ var ontoink = (function () {
       });
     })();
 
-    var legendEl=c.querySelector(".ov-legend-overlay");
-    var nsEl=c.querySelector(".ov-ns-overlay");
-    var showLegend = legendEl && legendEl.style.display !== "none";
-    var showNs = nsEl && nsEl.style.display !== "none";
-
     var graphImg=new Image();
     graphImg.onload=function(){
-      var pad=12*scale;
-      // Measure each box at the size it will actually be drawn (offsetWidth/Height).
-      var tc=document.createElement("canvas");tc.width=1;tc.height=1;
-      var lW=showLegend?legendEl.offsetWidth*scale:0;
-      var nW=showNs?nsEl.offsetWidth*scale:0;
-      // Measure with the computed (row-based) height — offsetHeight can
-      // under-measure and clip the last legend row.
-      var lH=showLegend?drawLegendBox(tc.getContext("2d"),exportData,0,0,scale,legendEl.offsetWidth):0;
-      var nH=showNs?drawNsBox(tc.getContext("2d"),exportData,0,0,scale,nsEl.offsetWidth):0;
-
-      // Keep each box on the side it sits on screen (legend bottom-left,
-      // prefixes bottom-right by default), but place them in a margin BELOW the
-      // graph so they never cover any nodes.
-      var wrap=c.querySelector(".ov-canvas-wrap"),wr=wrap?wrap.getBoundingClientRect():null;
-      function onRight(el){if(!wr)return false;var r=el.getBoundingClientRect();return ((r.left+r.right)/2-wr.left)>wr.width/2;}
-      var legendRight=showLegend&&onRight(legendEl),nsRight=showNs&&onRight(nsEl);
-      // Side-by-side only if on opposite sides AND both fit across the graph
-      // width; otherwise stack on two rows so the boxes never overlap each other.
-      var sideBySide=showLegend&&showNs&&(legendRight!==nsRight)&&(lW+nW+pad*3<=graphImg.width);
-      var stack=showLegend&&showNs&&!sideBySide;
-      var margin=(showLegend||showNs)?((stack?lH+nH+pad:Math.max(lH,nH))+pad*2):0;
-
+      // One scale for all: image pixels per canvas pixel. A box drawn taller than on the page, for
+      // its rows, is kept inside the picture.
+      var k=graphImg.width/W, tc=document.createElement("canvas").getContext("2d");
       var finalCanvas=document.createElement("canvas");
       finalCanvas.width=graphImg.width;
-      finalCanvas.height=graphImg.height+margin;
+      finalCanvas.height=graphImg.height;
       var ctx=finalCanvas.getContext("2d");
       ctx.fillStyle="#fff";ctx.fillRect(0,0,finalCanvas.width,finalCanvas.height);
       ctx.drawImage(graphImg,0,0);
-
-      var by=graphImg.height+pad;
-      if(showLegend){var lx=legendRight?(finalCanvas.width-lW-pad):pad;drawLegendBox(ctx,exportData,lx,by,scale,legendEl.offsetWidth);}
-      if(showNs){var nx=nsRight?(finalCanvas.width-nW-pad):pad;var ny=(stack&&showLegend)?(by+lH+pad):by;drawNsBox(ctx,exportData,nx,ny,scale,nsEl.offsetWidth);}
+      function inside(y,h){return Math.max(0,Math.min(y,finalCanvas.height-h));}
+      if(panels.legend){
+        var lh=drawLegendBox(tc,exportData,0,0,k,panels.legend.w,panels.legend.h);
+        drawLegendBox(ctx,exportData,panels.legend.x*k,inside(panels.legend.y*k,lh),k,panels.legend.w,panels.legend.h);
+      }
+      if(panels.prefixes){
+        var nh=drawNsBox(tc,exportData,0,0,k,panels.prefixes.w,panels.prefixes.h);
+        drawNsBox(ctx,exportData,panels.prefixes.x*k,inside(panels.prefixes.y*k,nh),k,panels.prefixes.w,panels.prefixes.h);
+      }
 
       var a=document.createElement("a");a.href=finalCanvas.toDataURL("image/png");a.download=id+".png";a.click();
     };
@@ -5481,31 +5556,20 @@ var ontoink = (function () {
     var inst=instances[id];if(!inst)return;
     var cy=inst.cy;
     var c=document.getElementById(id);
-    var legendEl=c.querySelector(".ov-legend-overlay");
-    var nsEl=c.querySelector(".ov-ns-overlay");
-    var showLegend = legendEl && legendEl.style.display !== "none";
-    var showNs = nsEl && nsEl.style.display !== "none";
 
     try{
-      // full:false = the current viewport (WYSIWYG), matching the browser so the
-      // legend/prefixes boxes line up with their on-screen positions.
-      //
-      // WYSIWYG also means "whatever is off-screen is CUT". Since the
-      // align/distribute/arrange verbs actively encourage spreading a diagram
-      // out, silently truncating it here would ruin exactly the figures those
-      // verbs exist to produce. So: if anything sits outside the viewport, fit
-      // first, export, then restore the user's zoom/pan.
-      var _vp = { zoom: cy.zoom(), pan: { x: cy.pan().x, y: cy.pan().y } }, _refit = false;
-      var _bb = cy.elements().renderedBoundingBox();
-      if (_bb.x1 < -1 || _bb.y1 < -1 || _bb.x2 > cy.width() + 1 || _bb.y2 > cy.height() + 1) {
-        cy.fit(null, 30); _refit = true;
-      }
+      // The canvas as the page shows it (full:false), as the PNG: a drawing cut by the canvas's edge or
+      // with something under a panel is fitted around the panels first, the minimap is not drawn, and
+      // the reader's viewport comes back after.
+      var minimap=c.querySelector(".ov-minimap"); if(minimap)minimap.style.visibility="hidden";
+      var restore=_exportFit(id);
+      var panels=_panelRects(id);
       var svgStr=cy.svg({scale:1,full:false,bg:"#fff"});
-      if (_refit) { cy.zoom(_vp.zoom); cy.pan(_vp.pan); }
+      if(restore)cy.viewport(restore);
+      if(minimap)minimap.style.visibility="";
       var parser=new DOMParser();
       var doc=parser.parseFromString(svgStr,"image/svg+xml");
       var svgEl=doc.querySelector("svg");
-      var origW=parseFloat(svgEl.getAttribute("width"))||800;
       var origH=parseFloat(svgEl.getAttribute("height"))||600;
 
       var live = getLiveStyles(c) || { typeColors:{}, typeShapes:{}, edgeColors:{}, edgeLineStyles:{}, edgeArrows:{} };
@@ -5522,89 +5586,59 @@ var ontoink = (function () {
       inst.cy.edges().forEach(function(e){var et=e.data("edgeType");if(et)usedEdge[et]=true;});
       var nodeKeys=Object.keys(usedTypes),edgeKeys=Object.keys(usedEdge);
       var ns=inst.data.activeNamespaces||{};var nsKeys=Object.keys(ns).sort();
-      var pad=12, row=18;
+      var pad=12, row=18, SVGNS="http://www.w3.org/2000/svg";
+      var STROKE={ Class:"#555", Individual:"#999", Literal:"#6a9", Datatype:"#6a9", "SHACL Shape":"#0891b2" };
+      function el(name, attrs, txt){
+        var e=doc.createElementNS(SVGNS,name);
+        Object.keys(attrs).forEach(function(k){e.setAttribute(k,attrs[k]);});
+        if(txt!=null)e.textContent=txt;
+        return e;
+      }
+      // The page legend's own icon (shapeIconSvg, arrowIconSvg), as a nested <svg>.
+      function icon(markup, x, y, w, h){
+        var s=parser.parseFromString('<svg xmlns="'+SVGNS+'" width="'+w+'" height="'+h+'">'+markup+'</svg>',"image/svg+xml").documentElement;
+        var n=doc.importNode(s,true);n.setAttribute("x",x);n.setAttribute("y",y);return n;
+      }
+      // A box where it lies on the canvas, as tall as there or as its rows need, inside the picture.
+      function box(p, contentH){
+        var h=Math.max(p.h, contentH), g=el("g",{transform:"translate("+p.x+","+Math.max(0,Math.min(p.y,origH-h))+")"});
+        g.appendChild(el("rect",{x:0,y:0,width:p.w,height:h,rx:10,fill:"rgba(255,255,255,0.93)",stroke:"#d1d5db","stroke-width":1}));
+        return g;
+      }
 
-      // Measure legend/ns sizes
-      var lW=showLegend?legendEl.offsetWidth:0;
-      var nW=(showNs&&nsKeys.length)?nsEl.offsetWidth:0;
-      var legendH=pad*2+row*(Math.max(nodeKeys.length,edgeKeys.length)+2);
-      var nsH=nsKeys.length?pad*2+row*(nsKeys.length+1):0;
-      // Place the boxes in a clean margin BELOW the graph (legend on its side,
-      // prefixes on its side — left/right by default) so they never cover nodes.
-      var wrap=c.querySelector(".ov-canvas-wrap"),wr=wrap?wrap.getBoundingClientRect():null;
-      function onRight(el){if(!wr)return false;var r=el.getBoundingClientRect();return ((r.left+r.right)/2-wr.left)>wr.width/2;}
-      var hasNs=showNs&&nsKeys.length;
-      var legendRight=showLegend&&onRight(legendEl), nsRight=hasNs&&onRight(nsEl);
-      var legendBoxW=Math.min(lW,origW-pad*2), nsBoxW=Math.min(nW,origW-pad*2);
-      // Side-by-side only if on opposite sides AND both fit; else stack on two rows.
-      var sideBySide=showLegend&&hasNs&&(legendRight!==nsRight)&&(legendBoxW+nsBoxW+pad*3<=origW);
-      var stack=showLegend&&hasNs&&!sideBySide;
-      var margin=(showLegend||hasNs)?((stack?legendH+nsH+pad:Math.max(showLegend?legendH:0,hasNs?nsH:0))+pad*2):0;
-      var totalH=origH+margin;
-      svgEl.setAttribute("height",totalH);
-      var vb=svgEl.getAttribute("viewBox");
-      if(vb){var parts=vb.split(/[\s,]+/);parts[3]=totalH;svgEl.setAttribute("viewBox",parts.join(" "));}
-      var bgRect=svgEl.querySelector("rect");
-      if(bgRect&&bgRect.getAttribute("fill")==="#fff")bgRect.setAttribute("height",totalH);
-      var by=origH+pad;
-      var lp={x:legendRight?(origW-legendBoxW-pad):pad, y:by};
-      var np={x:nsRight?(origW-nsBoxW-pad):pad, y:(stack&&showLegend)?(by+legendH+pad):by};
-
-      // Legend box (overlaid on the graph at its on-screen corner)
-      if(showLegend){
-        var g=doc.createElementNS("http://www.w3.org/2000/svg","g");
-        g.setAttribute("transform","translate("+lp.x+","+lp.y+")");
-        var rect=doc.createElementNS("http://www.w3.org/2000/svg","rect");
-        rect.setAttribute("x","0");rect.setAttribute("y","0");rect.setAttribute("width",Math.min(lW,origW-pad*2));rect.setAttribute("height",legendH);
-        rect.setAttribute("rx","10");rect.setAttribute("fill","rgba(255,255,255,0.93)");rect.setAttribute("stroke","#d1d5db");rect.setAttribute("stroke-width","1");
-        g.appendChild(rect);
-        var title=doc.createElementNS("http://www.w3.org/2000/svg","text");
-        title.setAttribute("x",pad);title.setAttribute("y",pad+12);title.setAttribute("font-family","Inter,Segoe UI,sans-serif");title.setAttribute("font-size","12");title.setAttribute("font-weight","700");title.setAttribute("fill","#1f2937");
-        title.textContent="Legend";g.appendChild(title);
-        var ty=pad+row+6;
-        var hdr=doc.createElementNS("http://www.w3.org/2000/svg","text");
-        hdr.setAttribute("x",pad);hdr.setAttribute("y",ty+9);hdr.setAttribute("font-family","Inter,sans-serif");hdr.setAttribute("font-size","9");hdr.setAttribute("font-weight","700");hdr.setAttribute("fill","#9ca3af");
-        hdr.textContent="NODES";g.appendChild(hdr);ty+=row*0.8;
+      if(panels.legend){
+        var rows=Math.max(nodeKeys.length,edgeKeys.length);
+        var g=box(panels.legend, pad+row+6+row*0.8+Math.max(0,rows-1)*row*0.85+9+pad*0.75);
+        g.appendChild(el("text",{x:pad,y:pad+12,"font-family":"Inter,Segoe UI,sans-serif","font-size":12,"font-weight":700,fill:"#1f2937"},"Legend"));
+        var col2=panels.legend.w/2+4, ty=pad+row+6;
+        g.appendChild(el("text",{x:pad,y:ty+9,"font-family":"Inter,sans-serif","font-size":9,"font-weight":700,fill:"#9ca3af"},"NODES"));
+        g.appendChild(el("text",{x:col2,y:ty+9,"font-family":"Inter,sans-serif","font-size":9,"font-weight":700,fill:"#9ca3af"},"EDGES"));
+        var ny=ty+row*0.8, ey=ny;
         nodeKeys.forEach(function(t){
-          var clr=usedTypes[t];
-          if(t==="Class"){var r2=doc.createElementNS("http://www.w3.org/2000/svg","rect");r2.setAttribute("x",pad);r2.setAttribute("y",ty);r2.setAttribute("width","14");r2.setAttribute("height","9");r2.setAttribute("rx","1");r2.setAttribute("fill",clr);r2.setAttribute("stroke","#555");r2.setAttribute("stroke-width","1.5");g.appendChild(r2);}
-          else if(t==="Individual"){var ci=doc.createElementNS("http://www.w3.org/2000/svg","circle");ci.setAttribute("cx",pad+7);ci.setAttribute("cy",ty+4.5);ci.setAttribute("r","5");ci.setAttribute("fill",clr);ci.setAttribute("stroke","#999");g.appendChild(ci);}
-          else if(t==="Literal"){var el2=doc.createElementNS("http://www.w3.org/2000/svg","ellipse");el2.setAttribute("cx",pad+7);el2.setAttribute("cy",ty+4.5);el2.setAttribute("rx","7");el2.setAttribute("ry","4");el2.setAttribute("fill",clr);el2.setAttribute("stroke","#6a9");el2.setAttribute("stroke-dasharray","2,1");g.appendChild(el2);}
-          var lbl=doc.createElementNS("http://www.w3.org/2000/svg","text");lbl.setAttribute("x",pad+22);lbl.setAttribute("y",ty+9);lbl.setAttribute("font-family","Inter,sans-serif");lbl.setAttribute("font-size","11");lbl.setAttribute("fill","#374151");lbl.textContent=t;g.appendChild(lbl);
-          ty+=row*0.85;
+          g.appendChild(icon(shapeIconSvg(usedShapes[t],usedTypes[t]||"#FDFDC8",STROKE[t]||"#555",t==="Literal"?' stroke-dasharray="2,1"':""),pad,ny-1,18,13));
+          g.appendChild(el("text",{x:pad+22,y:ny+9,"font-family":"Inter,sans-serif","font-size":11,fill:"#374151"},t));
+          ny+=row*0.85;
         });
-        var col2=Math.min(lW,origW-pad*2)/2+4;ty=pad+row+6;
-        var hdr2=doc.createElementNS("http://www.w3.org/2000/svg","text");hdr2.setAttribute("x",col2);hdr2.setAttribute("y",ty+9);hdr2.setAttribute("font-family","Inter,sans-serif");hdr2.setAttribute("font-size","9");hdr2.setAttribute("font-weight","700");hdr2.setAttribute("fill","#9ca3af");hdr2.textContent="EDGES";g.appendChild(hdr2);ty+=row*0.8;
         edgeKeys.forEach(function(t){
           var d=EDGE_DEFS_EXPORT[t]||{l:t,c:"#999",dash:false,fill:true,bold:false};
-          var color=live.edgeColors[t]||d.c;
-          var ls=live.edgeLineStyles[t]||(d.dash?"dashed":"solid");
-          var line=doc.createElementNS("http://www.w3.org/2000/svg","line");
-          line.setAttribute("x1",col2);line.setAttribute("y1",ty+7);line.setAttribute("x2",col2+24);line.setAttribute("y2",ty+7);
-          line.setAttribute("stroke",color);line.setAttribute("stroke-width",d.bold?"2.5":"1.5");
-          if(ls==="dashed")line.setAttribute("stroke-dasharray","4,2");
-          else if(ls==="dotted")line.setAttribute("stroke-dasharray","1,2");
-          g.appendChild(line);
-          var arrow=doc.createElementNS("http://www.w3.org/2000/svg","polygon");
-          arrow.setAttribute("points",(col2+24)+","+(ty+7)+" "+(col2+19)+","+(ty+3.5)+" "+(col2+19)+","+(ty+10.5));
-          arrow.setAttribute("fill",d.fill?color:"none");arrow.setAttribute("stroke",color);arrow.setAttribute("stroke-width","0.8");g.appendChild(arrow);
-          var lbl2=doc.createElementNS("http://www.w3.org/2000/svg","text");lbl2.setAttribute("x",col2+32);lbl2.setAttribute("y",ty+10);lbl2.setAttribute("font-family","Inter,sans-serif");lbl2.setAttribute("font-size","11");lbl2.setAttribute("fill","#374151");lbl2.textContent=d.l;g.appendChild(lbl2);
-          ty+=row*0.85;
+          var color=live.edgeColors[t]||d.c, ls=live.edgeLineStyles[t]||(d.dash?"dashed":"solid");
+          var arrow=(live.edgeArrows&&live.edgeArrows[t])||"triangle", dash=ls==="dashed"?"4,2":ls==="dotted"?"1,2":"";
+          var line='<line x1="0" y1="6" x2="'+(arrow==="none"?32:22)+'" y2="6" stroke="'+color+'" stroke-width="'+(d.bold?2.5:1.5)+'"'+(dash?' stroke-dasharray="'+dash+'"':"")+'/>';
+          g.appendChild(icon(line+arrowIconSvg(arrow,color,d.fill),col2,ey,34,12));
+          g.appendChild(el("text",{x:col2+40,y:ey+10,"font-family":"Inter,sans-serif","font-size":11,fill:"#374151"},d.l));
+          ey+=row*0.85;
         });
         svgEl.appendChild(g);
       }
 
-      // Prefixes box (overlaid on the graph at its on-screen corner)
-      if(showNs&&nsKeys.length){
-        var g2=doc.createElementNS("http://www.w3.org/2000/svg","g");
-        g2.setAttribute("transform","translate("+np.x+","+np.y+")");
-        var r3=doc.createElementNS("http://www.w3.org/2000/svg","rect");r3.setAttribute("x","0");r3.setAttribute("y","0");r3.setAttribute("width",Math.min(nW,origW-pad*2));r3.setAttribute("height",nsH);r3.setAttribute("rx","10");r3.setAttribute("fill","rgba(255,255,255,0.93)");r3.setAttribute("stroke","#d1d5db");r3.setAttribute("stroke-width","1");g2.appendChild(r3);
-        var t3=doc.createElementNS("http://www.w3.org/2000/svg","text");t3.setAttribute("x",pad);t3.setAttribute("y",pad+12);t3.setAttribute("font-family","Inter,sans-serif");t3.setAttribute("font-size","12");t3.setAttribute("font-weight","700");t3.setAttribute("fill","#1f2937");t3.textContent="Prefixes";g2.appendChild(t3);
+      if(panels.prefixes&&nsKeys.length){
+        var g2=box(panels.prefixes, pad+row+2+Math.max(0,nsKeys.length-1)*row*0.85+13+pad*0.5);
+        g2.appendChild(el("text",{x:pad,y:pad+12,"font-family":"Inter,sans-serif","font-size":12,"font-weight":700,fill:"#1f2937"},"Prefixes"));
         var ny2=pad+row+2;
         nsKeys.forEach(function(p){
-          var t4=doc.createElementNS("http://www.w3.org/2000/svg","text");t4.setAttribute("x",pad);t4.setAttribute("y",ny2+10);t4.setAttribute("font-family","Inter,sans-serif");t4.setAttribute("font-size","10");
-          var ts1=doc.createElementNS("http://www.w3.org/2000/svg","tspan");ts1.setAttribute("font-weight","600");ts1.setAttribute("fill","#3730a3");ts1.textContent=p+": ";t4.appendChild(ts1);
-          var ts2=doc.createElementNS("http://www.w3.org/2000/svg","tspan");ts2.setAttribute("fill","#6b7280");ts2.textContent=ns[p];t4.appendChild(ts2);
+          var t4=el("text",{x:pad,y:ny2+10,"font-family":"Inter,sans-serif","font-size":10});
+          t4.appendChild(el("tspan",{"font-weight":600,fill:"#3730a3"},p+": "));
+          t4.appendChild(el("tspan",{fill:"#6b7280"},ns[p]));
           g2.appendChild(t4);ny2+=row*0.85;
         });
         svgEl.appendChild(g2);
@@ -5794,12 +5828,10 @@ var ontoink = (function () {
 
   // ── Playground: build graph from raw TTL in the browser ─────────────
 
-  function playground(containerId, ttl, shapeTtl) {
-    var container = document.getElementById(containerId);
-    if (!container) return;
-    var canvas = container.querySelector(".ov-canvas");
-    if (!canvas) return;
-
+  // The playground's graph, built from its TTL in the browser: TTL in, nodes and edges out, as
+  // the playground draws them. A function of its own so that it runs under Node
+  // (tests/test_playground_label_triples.py).
+  function _playgroundGraph(ttl, shapeTtl) {
     var p = parseTtlGraph(ttl), tr = p.triples, pf = p.prefixes;
     var labels = {}, nodes = {}, edges = [], classes = {};
     var RT = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -5874,12 +5906,10 @@ var ontoink = (function () {
       if (isBn(t.s) || isBn(t.o)) return;
       // owl:Class / owl:Ontology / owl:ObjectProperty etc. are kinds, not nodes.
       if (t.p === RT && IMPLICIT_TOPS[t.o]) return;
-      if (t.p === RL) {
-        var li = "lit_" + Math.abs(hashStr(t.s + t.p + t.o)) % 999999;
-        if (!nodes[li]) nodes[li] = { data: { id: li, label: litVal(t.o), type: "Literal", color: "#93D053", shape: "ellipse", iri: "", source: "", namespace: "" } };
-        en(t.s); edges.push({ data: { id: "e_" + edges.length, source: t.s, target: li, label: uriLabel(t.p, pf), iri: t.p, edgeType: "data-property" } });
-        return;
-      }
+      // #10: a node's rdfs:label is its name, drawn on the node and not again as a literal beside
+      // it, as the Python builder draws it since 0.8.1. In the playground's own example "Alice",
+      // "Bob" and "Acme Corp" each appeared twice.
+      if (t.p === RL && t.o[0] === '"') { en(t.s); return; }
       en(t.s);
       if (t.o[0] === '"') {
         var li2 = "lit_" + Math.abs(hashStr(t.s + t.p + t.o)) % 999999;
@@ -5923,11 +5953,21 @@ var ontoink = (function () {
 
     pushRestrictionEdges(rc, edges, en, pf);
 
-    var nodeList = Object.values(nodes), data = {
+    var nodeList = Object.values(nodes);
+    return {
       nodes: nodeList, edges: edges, shacl: shacl,
       namespaces: pf, activeNamespaces: pf,
       rawTtl: ttl, shapeTtl: shapeTtl || "", inferred: []
     };
+  }
+
+  function playground(containerId, ttl, shapeTtl) {
+    var container = document.getElementById(containerId);
+    if (!container) return;
+    var canvas = container.querySelector(".ov-canvas");
+    if (!canvas) return;
+
+    var data = _playgroundGraph(ttl, shapeTtl), nodeList = data.nodes, edges = data.edges;
 
     // Remove any prior instance
     if (instances[containerId] && instances[containerId].cy) instances[containerId].cy.destroy();
@@ -6153,6 +6193,7 @@ var ontoink = (function () {
 
     buildLegendOverlay(container, data);
     buildNsOverlay(container, data);
+    _refitAroundPanels(containerId);
 
     // Fire-and-forget: fetch labels/axioms for all IRIs (incl. SHACL shape targets)
     setTimeout(function() { autoDerefNamespaces(instances[containerId]); }, 500);
@@ -7011,6 +7052,15 @@ var ontoink = (function () {
     });
   }
 
+  // A label-sized node's size is its label's, which Cytoscape measures as it renders the node - and it
+  // renders no hidden node, yet keeps the stale size as clean. A node a fold or a Show setting had
+  // hidden came back 1 x 1 and invisible to a layout, which placed it as a point; drawn, it covered
+  // its neighbours. Every layout measures afresh, after it unfolds and before it reads a size.
+  function _measureLabels(cy) {
+    var nodes = cy.nodes();
+    if (nodes.length && typeof nodes.recalculateRenderedStyle === "function") nodes.recalculateRenderedStyle(false);
+  }
+
   function _applyPins(inst) {
     var pins = inst.view ? _pins(inst.view) : {}, cy = inst.cy;
     cy.batch(function () {
@@ -7021,17 +7071,364 @@ var ontoink = (function () {
     });
   }
 
+  // ── Overlap removal (0.8.2): the last pass of every layout ─────────────
+  //
+  // Cytoscape's own layouts size a node by its shape and not its label, and any layout overlaps
+  // once a size it was given is wrong. The last pass of every layout takes the boxes as drawn and
+  // moves overlapping ones apart: Dwyer, Marriott and Stuckey's node overlap removal ("Fast Node
+  // Overlap Removal", Graph Drawing 2005). Pushing pairs apart again and again, the first try, took
+  // 17 s on a column of 3000 nodes and still left overlaps.
+
+  // The paper's satisfy_VPSC: positions as near the desired ones as it can - weighted least
+  // squares - with x[r] >= x[l] + sep for every constraint [l, r, sep], l < r. In index order each
+  // variable's block takes in the block across the constraint into it that is broken most, until
+  // none is; a block sits where its variables want it, on average.
+  function _solveSeparation(desired, weights, cons) {
+    var n = desired.length, into = [], blockOf = [], off = [], blocks = [], i, j;
+    for (i = 0; i < n; i++) {
+      var w = weights[i] > 0 ? weights[i] : 1;
+      into.push([]); blockOf.push(i); off.push(0);
+      blocks.push({ vars: [i], weight: w, wpos: w * desired[i], pos: desired[i], ins: null });
+    }
+    cons.forEach(function (c) { if (c[0] < c[1]) into[c[1]].push(c); });
+    for (i = 0; i < n; i++) blocks[i].ins = into[i].slice();
+    function at(v) { return blocks[blockOf[v]].pos + off[v]; }
+    // Block p takes in block q, whose variables sit `dist` further on than p's.
+    function absorb(p, q, dist) {
+      var P = blocks[p], Q = blocks[q];
+      P.wpos += Q.wpos - dist * Q.weight;
+      P.weight += Q.weight;
+      P.pos = P.wpos / P.weight;
+      for (var k = 0; k < Q.vars.length; k++) { blockOf[Q.vars[k]] = p; off[Q.vars[k]] += dist; P.vars.push(Q.vars[k]); }
+      P.ins = P.ins.concat(Q.ins);
+      Q.vars = []; Q.ins = [];
+    }
+    for (i = 0; i < n; i++) {
+      var b = blockOf[i];
+      for (;;) {
+        var ins = blocks[b].ins, kept = [], worst = 1e-9, c = null;
+        for (j = 0; j < ins.length; j++) {
+          if (blockOf[ins[j][0]] === b) continue;          // inside the block by now
+          kept.push(ins[j]);
+          var broken = at(ins[j][0]) + ins[j][2] - at(ins[j][1]);
+          if (broken > worst) { worst = broken; c = ins[j]; }
+        }
+        blocks[b].ins = kept;
+        if (!c) break;
+        var bl = blockOf[c[0]], dist = off[c[0]] + c[2] - off[c[1]];
+        if (blocks[b].vars.length > blocks[bl].vars.length) absorb(b, bl, -dist);
+        else { absorb(bl, b, dist); b = bl; }
+      }
+    }
+    var x = [];
+    for (i = 0; i < n; i++) x.push(at(i));
+    // Every constraint holds now, as the paper proves; this only mends what rounding left.
+    for (i = 0; i < n; i++) {
+      for (j = 0; j < into[i].length; j++) {
+        var k = into[i][j];
+        if (x[k[0]] + k[2] > x[i]) x[i] = x[k[0]] + k[2];
+      }
+    }
+    return x;
+  }
+
+  // Boxes in - { id, x, y, w, h, fixed }, x and y the centre, w and h with the label - and the new
+  // centres of the boxes that moved out. Boxes in one row, or for which sideways is the shorter
+  // way, are kept apart along x first; then every two still overlapping are kept apart along y,
+  // which leaves none. A fixed box - a pinned node - weighs so much that it does not move, unless
+  // two fixed boxes leave no room between them. The same boxes in any order give the same result.
+  // No DOM and no cytoscape in here: tests/test_separate_overlaps.py runs it under Node.
+  function _separateBoxes(boxes, gap) {
+    var EPS = 1e-6, NEIGHBOURS = 10, LOOK = 64, PINNED = 1e9, g = Math.max(0, +gap || 0);
+    // Each box grown by half the gap on every side: two boxes keep the gap between them when their
+    // grown boxes do not overlap.
+    var bs = boxes.map(function (b) {
+      var x = +b.x || 0, y = +b.y || 0;
+      return { id: String(b.id), x: x, y: y, x0: x, y0: y, fixed: !!b.fixed,
+               hw: Math.max(0, +b.w || 0) / 2 + g / 2, hh: Math.max(0, +b.h || 0) / 2 + g / 2 };
+    }).sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+    function olapX(a, b) { return a.hw + b.hw - Math.abs(a.x - b.x); }
+    function olapY(a, b) { return a.hh + b.hh - Math.abs(a.y - b.y); }
+    // Kept apart sideways: boxes in one row - sharing three quarters of the lower one's height -
+    // and boxes for which sideways is the shorter way.
+    function sideways(a, b) {
+      var oy = olapY(a, b);
+      return olapX(a, b) <= oy || oy - g >= 0.75 * (2 * Math.min(a.hh, b.hh) - g);
+    }
+    function pass(ax) {
+      var across = ax === "x" ? "y" : "x", half = ax === "x" ? "hw" : "hh", halfAcross = ax === "x" ? "hh" : "hw";
+      var order = bs.slice().sort(function (a, b) { return a[ax] - b[ax] || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
+      var events = [], line = [], cons = [];
+      function sep(l, r) { cons.push([l, r, order[l][half] + order[r][half]]); }
+      order.forEach(function (b, r) {
+        var lo = b[across] - b[halfAcross] + EPS, hi = b[across] + b[halfAcross] - EPS;
+        if (hi > lo) events.push([lo, 1, r], [hi, 0, r]);
+      });
+      // A scan line across, holding the boxes it cuts in their order along `ax`. Boxes that only
+      // touch do not overlap: one closes before the next opens.
+      events.sort(function (p, q) { return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; });
+      events.forEach(function (e) {
+        var r = e[2], lo = 0, hi = line.length, i, k, seen, kept, u, v;
+        while (lo < hi) { i = (lo + hi) >> 1; if (line[i] < r) lo = i + 1; else hi = i; }
+        i = lo;
+        if (e[1] === 0) {
+          line.splice(i, 1);
+          // Along y, every two neighbours on the line are kept apart, and so every two boxes that
+          // were ever on it together: none overlaps after the y pass.
+          if (ax === "y" && i > 0 && i < line.length) sep(line[i - 1], line[i]);
+          return;
+        }
+        line.splice(i, 0, r);
+        if (ax === "y") {
+          if (i > 0) sep(line[i - 1], r);
+          if (i + 1 < line.length) sep(r, line[i + 1]);
+          return;
+        }
+        // Along x, the paper's neighbours: the boxes either way that overlap this one sideways, up
+        // to the first that does not overlap it, which keeps their order.
+        v = order[r];
+        for (k = i - 1, seen = 0, kept = 0; k >= 0 && kept < NEIGHBOURS && seen < LOOK; k--, seen++) {
+          u = order[line[k]];
+          if (olapX(u, v) <= EPS) { sep(line[k], r); break; }
+          if (sideways(u, v)) { sep(line[k], r); kept++; }
+        }
+        for (k = i + 1, seen = 0, kept = 0; k < line.length && kept < NEIGHBOURS && seen < LOOK; k++, seen++) {
+          u = order[line[k]];
+          if (olapX(u, v) <= EPS) { sep(r, line[k]); break; }
+          if (sideways(u, v)) { sep(r, line[k]); kept++; }
+        }
+      });
+      var x = _solveSeparation(order.map(function (b) { return b[ax]; }),
+                               order.map(function (b) { return b.fixed ? PINNED : 1; }), cons);
+      order.forEach(function (b, r) { b[ax] = x[r]; });
+    }
+    pass("x");
+    pass("y");
+    var out = {};
+    bs.forEach(function (b) {
+      if (Math.abs(b.x - b.x0) > 0.01 || Math.abs(b.y - b.y0) > 0.01) out[b.id] = { x: b.x, y: b.y };
+    });
+    return out;
+  }
+
+  // The pass on a drawn graph, level by level and the deepest first: the members of a cluster are
+  // moved apart inside it, then the cluster moves as one box - all it holds with it - among the
+  // nodes beside it. A node's box takes its label in, as drawn; a pinned node, and a cluster that
+  // holds one, stay where they are.
+  function _removeOverlaps(id) {
+    var inst = instances[id], cy = inst && inst.cy;
+    if (!cy) return;
+    var shown = cy.nodes().filter(function (n) { return n.visible(); });
+    if (shown.length < 2 || shown.length > 3000) return;
+    var pins = inst.view ? _pins(inst.view) : {}, levels = {}, depth = {};
+    shown.forEach(function (n) {
+      var p = n.parent(), key = p.length ? p.id() : "";
+      if (!levels[key]) { levels[key] = []; depth[key] = p.length ? p.parents().length + 1 : 0; }
+      levels[key].push(n);
+    });
+    function pinned(n) {
+      return n.isParent() ? n.descendants().some(function (d) { return !!pins[d.id()]; }) : !!pins[n.id()];
+    }
+    Object.keys(levels).sort(function (a, b) { return depth[b] - depth[a] || (a < b ? -1 : a > b ? 1 : 0); })
+      .forEach(function (key) {
+        var members = levels[key], boxes = [], at = {};
+        if (members.length < 2) return;
+        members.forEach(function (n) {
+          var b = n.boundingBox({ includeLabels: true, includeOverlays: false });
+          at[n.id()] = { x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2 };
+          boxes.push({ id: n.id(), x: at[n.id()].x, y: at[n.id()].y, w: b.w, h: b.h, fixed: pinned(n) });
+        });
+        var moved = _separateBoxes(boxes, 8), ids = Object.keys(moved);
+        if (!ids.length) return;
+        cy.batch(function () {
+          ids.forEach(function (k) {
+            var n = cy.getElementById(k), dx = moved[k].x - at[k].x, dy = moved[k].y - at[k].y;
+            (n.isParent() ? n.descendants().filter(function (d) { return !d.isParent(); }) : n).forEach(function (m) {
+              var p = m.position();
+              m.position({ x: p.x + dx, y: p.y + dy });
+            });
+          });
+        });
+      });
+  }
+
+  // ── Edge labels (0.8.2): off the nodes and off each other ─────────────
+  //
+  // Labels in, as drawn: { id, x1, y1, x2, y2, ux, uy, reach } - the label's box at its own place,
+  // the way along its edge (a unit vector) and how far it may slide either way and still lie between
+  // the edge's ends. Obstacles: the node boxes, labels included. The labels with the least room go
+  // first; each takes the nearest place along its edge that covers no node and no label placed before
+  // it, or is tucked away - and a tucked label is in nobody's way. Out: { moved: { id: [dx, dy] },
+  // tucked: [id] }. No DOM and no cytoscape in here: tests/test_edge_label_places.py runs it under Node.
+  function _placeLabels(labels, obstacles, gap) {
+    var CELL = 64, grid = {}, g = Math.max(0, +gap || 0), out = { moved: {}, tucked: [] };
+    function each(b, f) {
+      for (var i = Math.floor(b.x1 / CELL); i <= Math.floor(b.x2 / CELL); i++) {
+        for (var j = Math.floor(b.y1 / CELL); j <= Math.floor(b.y2 / CELL); j++) f(i + "," + j);
+      }
+    }
+    function add(b) { each(b, function (k) { (grid[k] = grid[k] || []).push(b); }); }
+    function free(b) {
+      var hit = false;
+      each(b, function (k) {
+        var list = grid[k];
+        for (var n = 0; !hit && list && n < list.length; n++) {
+          var o = list[n];
+          hit = b.x1 < o.x2 && o.x1 < b.x2 && b.y1 < o.y2 && o.y1 < b.y2;
+        }
+      });
+      return !hit;
+    }
+    obstacles.forEach(function (o) { add({ x1: o.x1 - g, y1: o.y1 - g, x2: o.x2 + g, y2: o.y2 + g }); });
+    labels.slice().sort(function (a, b) {
+      return (+a.reach || 0) - (+b.reach || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    }).forEach(function (l) {
+      var reach = Math.max(0, +l.reach || 0), step = Math.max(6, reach / 24), tries = [0];
+      for (var k = 1; k * step <= reach + 1e-9; k++) tries.push(k * step, -k * step);
+      for (var t = 0; t < tries.length; t++) {
+        var dx = tries[t] * l.ux, dy = tries[t] * l.uy;
+        var b = { x1: l.x1 + dx, y1: l.y1 + dy, x2: l.x2 + dx, y2: l.y2 + dy };
+        if (free(b)) {
+          add(b);
+          if (tries[t] !== 0) out.moved[l.id] = [dx, dy];
+          return;
+        }
+      }
+      out.tucked.push(l.id);
+    });
+    return out;
+  }
+
+  // The labels of a drawn graph's edges, placed by _placeLabels. A slid label keeps its place as the
+  // edge's data (oiLabelMx/My: its margins there), a tucked one as oiLabelTucked; the view rules draw
+  // them, so they outlast a style switch and anything that clears the style bypasses.
+  function _placeEdgeLabels(id) {
+    var inst = instances[id], cy = inst && inst.cy;
+    if (!cy) return;
+    var edges = cy.edges(), before = edges.filter(function (e) {
+      return e.data("oiLabelMx") != null || e.data("oiLabelTucked") != null || e.data("oiLabelPeek") != null;
+    });
+    if (before.length) {
+      before.removeData("oiLabelMx oiLabelMy oiLabelTucked oiLabelPeek");
+      // Cytoscape's removeData leaves an element's style as it was: a label tucked before stayed
+      // transparent, and the placing passed it by as not drawn.
+      before.updateStyle();
+    }
+    var shown = edges.filter(function (e) {
+      var text = e.pstyle("label");
+      return e.visible() && !!(text && text.strValue) && e.pstyle("text-opacity").value > 0;
+    });
+    if (!shown.length || shown.length > 3000) return;
+    if (typeof shown.recalculateRenderedStyle === "function") shown.recalculateRenderedStyle(false);
+    var obstacles = [], labels = [], base = {};
+    cy.nodes().forEach(function (n) {
+      if (!n.visible() || n.isParent()) return;
+      var b = n.boundingBox({ includeLabels: true, includeOverlays: false });
+      obstacles.push({ x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2 });
+    });
+    shown.forEach(function (e) {
+      var b = e.boundingBox({ includeNodes: false, includeEdges: false, includeLabels: true, includeOverlays: false });
+      if (!(b.w > 0 && b.h > 0)) return;
+      var s = e.sourceEndpoint(), t = e.targetEndpoint(), dx = t.x - s.x, dy = t.y - s.y;
+      var len = Math.sqrt(dx * dx + dy * dy);
+      if (!(len > 0)) return;
+      var ux = dx / len, uy = dy / len;
+      base[e.id()] = [e.pstyle("text-margin-x").pfValue || 0, e.pstyle("text-margin-y").pfValue || 0];
+      labels.push({ id: e.id(), x1: b.x1, y1: b.y1, x2: b.x2, y2: b.y2, ux: ux, uy: uy,
+                    reach: Math.max(0, (len - Math.abs(ux) * b.w - Math.abs(uy) * b.h) / 2 - 4) });
+    });
+    var placed = _placeLabels(labels, obstacles, 2);
+    cy.batch(function () {
+      Object.keys(placed.moved).forEach(function (k) {
+        var m = placed.moved[k];
+        cy.getElementById(k).data({ oiLabelMx: base[k][0] + m[0], oiLabelMy: base[k][1] + m[1] });
+      });
+      placed.tucked.forEach(function (k) { cy.getElementById(k).data("oiLabelTucked", true); });
+    });
+  }
+
+  // ── Fit around the panels (0.8.2) ──────────────────────────────────────
+  //
+  // The viewport that shows a drawing as large as it can be where the panels leave the canvas free:
+  // W x H the canvas, panels [{ x1, y1, x2, y2 }] in canvas pixels, bb the drawing's box. Every
+  // rectangle bounded by the canvas's and the panels' edges that no panel covers is tried, and the one
+  // that shows the drawing largest - of two alike, the bigger - is used; where the panels leave no
+  // room, the whole canvas. With no panel it is Cytoscape's own fit. Out: { zoom, pan, rect }.
+  // No DOM in here: tests/test_fit_around_panels.py runs it under Node.
+  function _fitViewport(W, H, panels, bb, padding, minZoom, maxZoom) {
+    var p = Math.max(0, +padding || 0), xs = [0, W], ys = [0, H], blocks = [];
+    (panels || []).forEach(function (r) {
+      var b = { x1: Math.max(0, r.x1), y1: Math.max(0, r.y1), x2: Math.min(W, r.x2), y2: Math.min(H, r.y2) };
+      if (b.x2 - b.x1 < 1 || b.y2 - b.y1 < 1) return;
+      blocks.push(b); xs.push(b.x1, b.x2); ys.push(b.y1, b.y2);
+    });
+    function sorted(a) {
+      return a.sort(function (m, n) { return m - n; }).filter(function (v, i, s) { return !i || v !== s[i - 1]; });
+    }
+    xs = sorted(xs); ys = sorted(ys);
+    var bw = Math.max(bb.w, 1e-9), bh = Math.max(bb.h, 1e-9);
+    function zoomIn(r) { return Math.min((r.w - 2 * p) / bw, (r.h - 2 * p) / bh); }
+    function covered(r) {
+      return blocks.some(function (o) { return o.x1 < r.x + r.w && r.x < o.x2 && o.y1 < r.y + r.h && r.y < o.y2; });
+    }
+    var whole = { x: 0, y: 0, w: W, h: H }, best = whole, bestZoom = zoomIn(whole);
+    if (blocks.length) {
+      best = null; bestZoom = 0;
+      for (var a = 0; a < xs.length; a++) {
+        for (var b = a + 1; b < xs.length; b++) {
+          for (var c = 0; c < ys.length; c++) {
+            for (var d = c + 1; d < ys.length; d++) {
+              var r = { x: xs[a], y: ys[c], w: xs[b] - xs[a], h: ys[d] - ys[c] }, z = zoomIn(r);
+              if (!(z > 0) || z < bestZoom - 1e-12) continue;
+              if (best && Math.abs(z - bestZoom) <= 1e-12 && r.w * r.h <= best.w * best.h) continue;
+              if (covered(r)) continue;
+              best = r; bestZoom = z;
+            }
+          }
+        }
+      }
+      if (!best) { best = whole; bestZoom = zoomIn(whole); }
+    }
+    var zoom = Math.min(maxZoom, Math.max(minZoom, bestZoom));
+    return { zoom: zoom, rect: best,
+             pan: { x: best.x + best.w / 2 - zoom * (bb.x1 + bb.x2) / 2, y: best.y + best.h / 2 - zoom * (bb.y1 + bb.y2) / 2 } };
+  }
+
+  // Fits eles into the part of the canvas that the Legend, the Prefixes and the minimap leave free, as
+  // they lie now: shown, and where the reader may have dragged them.
+  function _fitFree(id, eles, padding, animate) {
+    var inst = instances[id], cy = inst && inst.cy;
+    if (!cy || !eles || !eles.length) return;
+    var bb = eles.boundingBox(), W = cy.width(), H = cy.height();
+    if (!(W > 0 && H > 0 && bb.w >= 0 && bb.h >= 0)) return;
+    var v = _fitViewport(W, H, _panelBoxes(id), bb, padding, 1e-4, cy.maxZoom());
+    // As _ensureFitZoom does: a drawing too big for the zoom floor lowers it, so all of it shows.
+    if (v.zoom < cy.minZoom()) cy.minZoom(Math.max(1e-4, v.zoom * 0.9));
+    if (animate) cy.animate({ zoom: v.zoom, pan: v.pan }, { duration: 300 });
+    else cy.viewport({ zoom: v.zoom, pan: v.pan });
+  }
+
+  // A graph's first layout runs in _finishBoot, before its Legend, Prefixes and minimap are built, and
+  // so was fitted around nothing. Once they are, it is fitted again around them - unless the view
+  // brought back the reader's own viewport, which _finishBoot did not fit either.
+  function _refitAroundPanels(id) {
+    var inst = instances[id], cy = inst && inst.cy;
+    if (!cy || (inst.view && inst.view.viewport)) return;
+    _fitFree(id, _shownEles(cy), 30, false);
+  }
+
   function _afterLayout(id, o) {
     var inst = instances[id]; if (!inst || !inst.cy) return;
     var cy = inst.cy;
     _applyPins(inst);
+    _removeOverlaps(id);
+    _placeEdgeLabels(id);
     _ensureFitZoom(cy);
     var vis = _shownEles(cy);
     if (o.viewport) {
       cy.viewport({ zoom: Math.max(cy.minZoom(), o.viewport.zoom), pan: o.viewport.pan });
     } else if (o.fit !== false && vis.length) {
-      if (o.animate && vis.length < 1500) cy.animate({ fit: { eles: vis, padding: 30 } }, { duration: 300 });
-      else cy.fit(vis, 30);
+      _fitFree(id, vis, 30, !!o.animate && vis.length < 1500);
     } else if (o.center) {
       var cn = cy.getElementById(o.center);
       if (cn.length) cy.animate({ center: { eles: cn } }, { duration: 300 });
@@ -7057,6 +7454,7 @@ var ontoink = (function () {
       return;
     }
     _clearFolds(cy);
+    _measureLabels(cy);
     var lo = _cyLayoutOptions(algo, params);
     lo.animate = animate && algo !== "dagre";
     lo.animationDuration = 400;
@@ -7193,6 +7591,7 @@ var ontoink = (function () {
   function _runStratified(id, params, o) {
     var inst = instances[id], cy = inst.cy, v = _view(inst);
     _clearFolds(cy);
+    _measureLabels(cy);
     var font = _sbFontPx(cy);
     var sbOpts = {
       viewport: { w: cy.width(), h: cy.height() },
@@ -7300,10 +7699,11 @@ var ontoink = (function () {
     if (!_LAYOUT_SPECS[layoutName]) layoutName = "dagre";
     _view(inst).layout.algorithm = layoutName;
     _syncViewControls(id);
-    _runLayout(id, { fit: true, animate: true });
-    // Re-render legend & namespace overlays so they reflect the current graph state
+    // Re-render legend & namespace overlays so they reflect the current graph state - before the
+    // layout, whose fit keeps the drawing clear of them (a still layout fits before it returns).
     var c = document.getElementById(id);
     if (c && inst.data) { buildLegendOverlay(c, inst.data); buildNsOverlay(c, inst.data); }
+    _runLayout(id, { fit: true, animate: true });
     _refreshPop(id, "layout");
     _saveViewNow(id);
   }
@@ -7461,8 +7861,26 @@ var ontoink = (function () {
   // first layout runs once, on the visible subgraph (issue #7: it used to
   // run on all 7,992 TaDiRAH nodes, 7,778 of them literals about to be
   // hidden).
+  // Which OntoInk drew the graph, at the right of its toolbar, linking to that version's release
+  // notes: asked for so that a reader can tell the version they are looking at, in the playground
+  // and on every page. The version is the one plugin.py stamps on the page, window.ONTOINK_VERSION.
+  function _versionTagHtml(version) {
+    var v = version == null ? "" : String(version);
+    if (!/^[0-9][0-9A-Za-z.+-]*$/.test(v)) return "";
+    return '<a class="ov-version" href="https://github.com/ISE-FIZKarlsruhe/ontoink/releases/tag/v' + v +
+      '" target="_blank" rel="noopener" title="Drawn by OntoInk ' + v + ' - its release notes">OntoInk ' + v + '</a>';
+  }
+
+  function _stampVersion(id) {
+    var c = document.getElementById(id), bar = c && c.querySelector(".ov-toolbar");
+    if (!bar || bar.querySelector(".ov-version")) return;
+    var html = _versionTagHtml(typeof window !== "undefined" ? window.ONTOINK_VERSION : "");
+    if (html) bar.insertAdjacentHTML("beforeend", html);
+  }
+
   function _bootView(id) {
     var inst = instances[id]; if (!inst) return null;
+    _stampVersion(id);
     var plan = _viewDefaults(inst);
     inst._viewKey = _viewKeyFor(id, inst);
     var saved = _viewStored(id, inst);
@@ -7511,7 +7929,13 @@ var ontoink = (function () {
         "label": "data(oiTileLabel)", "text-wrap": "wrap", "text-max-width": "220px",
         "border-width": 3, "border-style": "double", "border-color": "#0891b2"
       } },
-      { selector: "node.oi-fold-tile", style: { "background-color": "#e0f2fe", "color": "#0e7490", "font-weight": "bold" } }
+      { selector: "node.oi-fold-tile", style: { "background-color": "#e0f2fe", "color": "#0e7490", "font-weight": "bold" } },
+      // Edge labels (0.8.2): slid along their edge to a free place, or tucked away until their edge
+      // is hovered (oiLabelPeek) or selected.
+      { selector: "edge[oiLabelMx]", style: { "text-margin-x": "data(oiLabelMx)", "text-margin-y": "data(oiLabelMy)" } },
+      { selector: "edge[?oiLabelTucked][!oiLabelPeek]:unselected", style: {
+        "text-opacity": 0, "text-background-opacity": 0, "text-border-opacity": 0
+      } }
     ];
   }
   function _ensureViewStyles(cy) {
@@ -7657,6 +8081,13 @@ var ontoink = (function () {
     pop.addEventListener("keydown", function (e) { if (e.key === "Escape") { pop.remove(); anchor.focus(); } });
   }
 
+  // A tucked edge label shows while its edge is hovered (and, by the view rules, while selected).
+  function _wireLabelPeek(cy) {
+    cy.on("mouseover", "edge[?oiLabelTucked]", function (evt) { evt.target.data("oiLabelPeek", true); });
+    // Set, not removed: Cytoscape's removeData would leave the label shown.
+    cy.on("mouseout", "edge[?oiLabelPeek]", function (evt) { evt.target.data("oiLabelPeek", false); });
+  }
+
   function _installViewControls(id) {
     var inst = instances[id], c = document.getElementById(id);
     if (!inst || !inst.cy || !c || inst._viewUi) return;
@@ -7713,8 +8144,10 @@ var ontoink = (function () {
       removePopup(c);
       unfoldNode(id, evt.target.id());
     });
-    // A node the user drags stays where it was put on every later layout.
-    cy.on("dragfree", "node", function (evt) { _pinNodes(id, [evt.target]); });
+    // A node the user drags stays where it was put on every later layout; its edges' labels, and the
+    // others, find their places again.
+    cy.on("dragfree", "node", function (evt) { _pinNodes(id, [evt.target]); _placeEdgeLabels(id); });
+    _wireLabelPeek(cy);
     cy.on("viewport", function () { _saveViewSoon(id); });
     _syncViewControls(id);
   }
@@ -7741,7 +8174,7 @@ var ontoink = (function () {
   function resetFocus(id) {
     var inst = instances[id]; if (!inst) return;
     inst.cy.elements().style("opacity", 1);
-    inst.cy.fit(null, 30);
+    _fitFree(id, _shownEles(inst.cy), 30, false);
   }
 
   // Auto-focus for large graphs: if >30 nodes, start focused on most connected
@@ -7757,7 +8190,7 @@ var ontoink = (function () {
       var hood = best.closedNeighborhood().closedNeighborhood(); // 2-hop
       cy.elements().style("opacity", 0.08);
       hood.style("opacity", 1);
-      cy.fit(hood, 40);
+      _fitFree(containerId, hood, 40, false);
       // Show a hint overlay
       var c = document.getElementById(containerId);
       var hint = document.createElement("div");
@@ -12026,6 +12459,8 @@ var ontoink = (function () {
       console.error("[ontoink] applyStylePreset failed for '" + presetName + "':", e);
       return;
     }
+    // Each style draws edge labels at its own size and margin: they find their places again.
+    _placeEdgeLabels(id);
     // An open Edit Layout panel is populated from the RENDERED style, so it
     // goes stale the moment the stylesheet changes underneath it. Rebuild it
     // (the double-toggle idiom resetTypography already uses) so its swatches

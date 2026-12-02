@@ -101,6 +101,13 @@ def test_a_fence_can_ask_for_the_label_triples():
     assert len(_label_edges(graph)) == 5
 
 
+def test_a_fences_choice_reaches_the_page():
+    # The editor's Update graph builds in the browser: it reads the choice off the page.
+    assert _parse(PLAYGROUND, policy={"predicates": {"show_label_triples": True}})[
+        "showLabelTriples"] is True
+    assert "showLabelTriples" not in _parse(PLAYGROUND), "the default output is unchanged"
+
+
 def test_a_fence_that_folds_labels_into_badges_still_does():
     graph = _parse(PLAYGROUND, policy={"predicates": {"fold_into_badge": ["rdfs:label"]}})
     badge = graph["node_badges"]["http://example.org/alice"]
