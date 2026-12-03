@@ -2904,7 +2904,7 @@ var ontoink = (function () {
     makeDraggable(el);
   }
 
-  // The prefix legend's tags. A prefix Bioregistry has a better choice for (#9) carries it - the
+  // The prefix legend's tags. A prefix Semantic Farm has a better choice for (#9) carries it - the
   // preferred prefix, the namespace's own URI, or both - and an advised prefix the legend would
   // otherwise leave out, rdfs under https say, is shown for the advice alone. Pure: maps in, HTML
   // out, so it runs under Node in the tests.
@@ -2916,7 +2916,7 @@ var ontoink = (function () {
         if (a.preferredPrefix) better.push(a.preferredPrefix + ":");
         if (a.preferredUri) better.push(a.preferredUri);
         cls += " ov-ns-advised";
-        title = ' title="Bioregistry prefers ' + esc(better.join(" ")) + '"';
+        title = ' title="Semantic Farm prefers ' + esc(better.join(" ")) + '"';
         extra = ' <span class="ov-ns-better">→ ' + esc(better.join(" ")) + '</span>';
       }
       return '<span class="' + cls + '"' + title + '><b>' + esc(p) + ':</b> ' + esc(uri) + extra + '</span>';

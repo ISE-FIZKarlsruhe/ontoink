@@ -1,10 +1,10 @@
 ## OntoInk 0.8.2
 
-Nothing in the graph lies on anything else any more. After every layout, nodes that overlap are moved apart, each edge label finds a free place along its own edge, and the drawing is fitted around the Legend, the Prefixes and the minimap. Exported PNG and SVG pictures look like the page. The playground and *Update graph* draw a label once, as 0.8.1 said they did, and each graph says which OntoInk drew it.
+Nothing in the graph lies on anything else anymore. After every layout, nodes that overlap are moved apart, each edge label finds a free place along its own edge, and the drawing is fitted around the Legend, the Prefixes and the minimap. Exported PNG and SVG pictures look like the page. The playground and *Update graph* draw a label once, as 0.8.1 said they did, and each graph says which OntoInk drew it.
 
 ### Fixed — things in the graph lay on each other
 
-Reported for the Stratified layout and its settings: nodes on nodes, edge labels on nodes, and the panels over the drawing. Measured on seven graphs: OntoBoard's BFO dependence pattern and its worked example, OntoInk's three reasoning examples, the playground's sample and the new Bioregistry example. Each was laid out in 18 steps: every layout at its defaults and at its tightest spacing, and Stratified with its node, level and band gaps at their least and its readability floor off.
+Reported for the Stratified layout and its settings: nodes on nodes, edge labels on nodes, and the panels over the drawing. Measured on seven graphs: OntoBoard's BFO dependence pattern and its worked example, OntoInk's three reasoning examples, the playground's sample and the new Semantic Farm example. Each was laid out in 18 steps: every layout at its defaults and at its tightest spacing, and Stratified with its node, level and band gaps at their least and its readability floor off.
 
 | Over all 126 steps | 0.8.1 | 0.8.2 |
 |---|---:|---:|
@@ -61,9 +61,9 @@ They now draw a label once too. A fence's `predicates: {show_label_triples: true
 
 Each graph's toolbar ends with a muted *OntoInk 0.8.2*, which links to that version's release notes. It shows in the playground, in the examples and on every page.
 
-### Added — an example of the Bioregistry prefix advice
+### Added — an example of the Semantic Farm prefix advice
 
-*Examples → Bioregistry Prefixes* draws a water sample whose prefixes carry Bioregistry's advice in the prefix legend: `rdfs:` under `https`, `terms:` and `chebi:`.
+*Examples → Semantic Farm Prefixes* draws a water sample whose prefixes carry the Semantic Farm's advice in the prefix legend: `rdfs:` under `https`, `terms:` and `chebi:`.
 
 ### Compatibility
 

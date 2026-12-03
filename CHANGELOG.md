@@ -27,7 +27,7 @@ Reported for the Stratified layout and its settings: nodes on nodes, edge labels
   - A page's first layout, in `_finishBoot`, ran before the panels were built, and OntoBoard's BFO pattern opened with the Legend over its last node. `_refitAroundPanels` fits it again once they are, in `initGraph` and in `playground`, unless the view brought back the reader's own viewport.
   - `autoFocusLargeGraph` (the opening focus for graphs of more than 30 nodes) and `resetFocus` (its **Show All**) fit through `_fitFree` too.
 
-Measured on seven graphs - OntoBoard's BFO dependence pattern and its worked example, OntoInk's three reasoning examples, the playground's sample and the new Bioregistry example - each laid out in 18 steps: every layout at its defaults and at its tightest spacing, and Stratified with its gaps at their least and its readability floor off.
+Measured on seven graphs - OntoBoard's BFO dependence pattern and its worked example, OntoInk's three reasoning examples, the playground's sample and the new Semantic Farm example - each laid out in 18 steps: every layout at its defaults and at its tightest spacing, and Stratified with its gaps at their least and its readability floor off.
 
 | Over all 126 steps | 0.8.1 | 0.8.2 |
 |---|---:|---:|
@@ -62,7 +62,7 @@ Reported: in a downloaded PNG, the Legend and the Prefixes came out small, or no
 ### Added
 
 - **Which OntoInk drew the graph.** Each graph's toolbar ends with a muted *OntoInk 0.8.2*, which links to that version's release notes (`_versionTagHtml`, and `_stampVersion` in `_bootView`). The version is the one `plugin.py` stamps on the page.
-- **Examples → Bioregistry Prefixes.** A water sample whose prefixes carry Bioregistry's advice in the prefix legend: `rdfs:` under `https`, `terms:` and `chebi:`.
+- **Examples → Semantic Farm Prefixes.** A water sample whose prefixes carry the Semantic Farm's advice in the prefix legend: `rdfs:` under `https`, `terms:` and `chebi:`.
 - **New tests:**
   - `tests/test_separate_overlaps.py` (19), `tests/test_edge_label_places.py` (21), `tests/test_fit_around_panels.py` (15) and `tests/test_export_like_the_page.py` (17). Each runs the pure parts under Node, and the separation's clusters and pins, and the label rules, on a headless Cytoscape;
   - `tests/test_layout_label_sizes.py` (3), `tests/test_version_tag.py` (5) and `tests/test_playground_label_triples.py` (6), and one more in `tests/test_label_triples.py`.
@@ -88,19 +88,19 @@ Reported: in a downloaded PNG, the Legend and the Prefixes came out small, or no
 
 - **Turning on *Show inferences on graph* moved every node, the ones you had placed by hand too.** `setInferredOverlay` added the inferred edges and nodes, then ran Dagre over the whole graph. It now runs no layout. A node that only an inference brings goes beside the drawn node it is joined to, or beside the drawing's centre, on rings clear of everything drawn; nothing already drawn moves. `_placeInferredNodes` does the placing, and `tests/test_inferred_overlay_layout.py` runs it under Node.
 
-### Added — the prefix map is checked against Bioregistry ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9))
+### Added — the prefix map is checked against the Semantic Farm ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9))
 
-- **Each prefix a file declares is checked against Bioregistry's OBO-context extended prefix map**, bundled in `ontoink/resources/prefixes/`: 2,499 records, retrieved 2026-12-01. Bioregistry's curated data are CC0; its aggregated data come under their original licenses (see `NOTICE`).
+- **Each prefix a file declares is checked against the Semantic Farm's OBO-context extended prefix map**, bundled in `ontoink/resources/prefixes/`: 2,499 records, retrieved 2026-12-01. The Semantic Farm's curated data are CC0; its aggregated data come under their original licenses (see `NOTICE`).
   - A URI that is another way of writing a namespace's, or a slip of it, is told the namespace's URI. Examples: `https://www.w3.org/2000/01/rdf-schema#`, or OWL-Time without its `#`. This is a warning, because terms under such a URI are other IRIs.
   - A prefix other than the namespace's preferred one, such as `chebi` or a tool's `ns1` for OBO's PURLs, is told that one. This is an info.
   - Left alone: an unknown namespace; a project namespace that shares a registered prefix's name; the default prefix; and the XML namespace as the XML Namespaces spec writes it.
-  - Also left alone: `http` where Bioregistry links with `https`. The terms of Creative Commons and DBpedia are `http` IRIs, so `https` would rename them.
+  - Also left alone: `http` where the Semantic Farm links with `https`. The terms of Creative Commons and DBpedia are `http` IRIs, so `https` would rename them.
 - **The OBO context is used, not the `bioregistry.epm.json` the issue links.** Its preferred prefixes are the resources' own, `CHEBI` and `rdfs`, which are the issue's two examples. The default context prefers `chebi`.
 - **Where it shows:** two smells in the statistics panel, and the prefix legend, where an advised prefix carries the better choice. An advised built-in prefix, such as `rdfs` under `https`, appears in the legend for the advice alone. In the JSON it is `prefixAdvice`.
 - **Over OntoBoard's 322 pattern files, advice comes up in 56:**
   - tools' `ns1:` and `ns2:` for `obo:`, `swrl:` and `oboInOwl:`;
   - `terms:` for `dcterms:`;
-  - `geo:` for `geosparql:` (Bioregistry's `geo` is the Gene Expression Omnibus);
+  - `geo:` for `geosparql:` (Semantic Farm's `geo` is the Gene Expression Omnibus);
   - one OWL-Time namespace without its `#`.
 
 ### Changed — a label is drawn once ([#10](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/10))
