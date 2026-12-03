@@ -17,7 +17,7 @@ OBO ontologies; rdfs, owl, skos for the W3C vocabularies - which is what issue #
 the Semantic Farm's default context (`bioregistry.epm.json`) prefers `chebi`.
 
 Usage:
-    python scripts/build_prefix_map.py PATH/TO/obo.epm.json RETRIEVED-DATE
+    uv run --script scripts/build_prefix_map.py
 
 where obo.epm.json is
 https://github.com/biopragmatics/bioregistry/raw/refs/heads/main/exports/contexts/obo.epm.json
