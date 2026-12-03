@@ -30,10 +30,10 @@ import gzip
 import json
 from pathlib import Path
 
-from humanize import naturalsize
+import click
 import curies
 import requests
-import click
+from humanize import naturalsize
 
 LICENSE = ("CC0-1.0 for the Semantic Farm's manually curated data; aggregated data are redistributed under "
            "their original licenses")
@@ -45,7 +45,10 @@ SPECIFIC_TAG_URI = "https://api.github.com/repos/biopragmatics/bioregistry/relea
 
 
 @click.command()
-@click.option("--version", help="Semantic Farm release, like 0.16.0. If not given, defaults to latest")
+@click.option(
+    "--version",
+    help="Semantic Farm release, like 0.16.0. If not given, defaults to latest",
+)
 @click.option("--output", type=Path, default=TARGET)
 def main(version: str | None, output: Path) -> None:
     """Retrieve and process a Semantic Farm context."""
