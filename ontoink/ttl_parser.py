@@ -198,7 +198,7 @@ def _prefix_smells(advice: Dict[str, dict]) -> List[dict]:
     if names:
         smells.append({**SMELL_CATALOG["prefix-not-preferred"], "id": "prefix-not-preferred",
                        "entities": names,
-                       "suggestion": "Use the prefix the namespace's resource prefers, as Bioregistry records it."})
+                       "suggestion": "Use the prefix the namespace's resource prefers, as the Semantic Farm records it."})
     return smells
 
 
@@ -1604,7 +1604,7 @@ def parse_ttl_to_cytoscape(data_path: str, shape_path: str = None, policy: Optio
     metrics = _compute_metrics(g, nodes, edges, classes, shacl_data)
     consistency = _check_consistency(g)
     smells = _detect_smells(g, nodes, edges, classes, shacl_data, namespaces, shape_graph)
-    # #9: each declared prefix checked against Bioregistry; a better choice is said in the smells
+    # #9: each declared prefix checked against the Semantic Farm; a better choice is said in the smells
     # and on the prefix legend.
     prefix_advice = _advise_prefixes(_declared_prefix_map(all_ttl))
     smells.extend(_prefix_smells(prefix_advice))
@@ -2603,25 +2603,25 @@ SMELL_CATALOG = {
         "reference": "OOPS! P40",
         "url": "https://oops.linkeddata.es/catalogue.jsp",
     },
-    # ── Prefix map against Bioregistry (#9) ──────────────────────────────
+    # ── Prefix map against the Semantic Farm (#9) ──────────────────────────────
     "prefix-uri-not-standard": {
-        "name": "Namespace URI Differs From Bioregistry's",
+        "name": "Namespace URI Differs From the Semantic Farm's",
         "severity": "warning",
-        "description": "A prefix stands for a URI that Bioregistry records as another way of "
+        "description": "A prefix stands for a URI that the Semantic Farm records as another way of "
                        "writing a namespace's URI, or a near miss of it - https for http, a lost "
                        "'#'. Terms under it are other IRIs, which no tool takes for that "
                        "namespace's.",
-        "reference": "Bioregistry, OBO context (issue #9)",
-        "url": "https://bioregistry.io",
+        "reference": "Semantic Farm, OBO context (issue #9)",
+        "url": "https://semantic.farm",
     },
     "prefix-not-preferred": {
         "name": "Prefix Differs From the Preferred One",
         "severity": "info",
         "description": "A namespace is abbreviated by a prefix other than the one its resource "
-                       "prefers, as Bioregistry records it; readers and other tools know it by "
+                       "prefers, as the Semantic Farm records it; readers and other tools know it by "
                        "that one.",
-        "reference": "Bioregistry, OBO context (issue #9)",
-        "url": "https://bioregistry.io",
+        "reference": "Semantic Farm, OBO context (issue #9)",
+        "url": "https://semantic.farm",
     },
     "no-license": {
         "name": "No License Declared",

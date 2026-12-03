@@ -93,7 +93,7 @@ nav:
     - BFO Role Realization: examples/role-realization.md
     - IAO Textual Entity: examples/textual-entity.md
     - OWL Reasoning: examples/reasoning-demo.md
-    - Bioregistry Prefixes: examples/bioregistry-prefixes.md
+    - Semantic Farm Prefixes: examples/semantic-farm-prefixes.md
     - Shape Recommendation: examples/shape-recommendation.md
     - CI Gates: examples/ci-gates.md
   - About:
