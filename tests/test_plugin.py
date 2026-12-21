@@ -365,3 +365,19 @@ def _graph_payload(html: str) -> dict:
     match = re.search(r'data-ontoink-graph="([^"]+)"', html)
     assert match, "no ontoink payload in the built page"
     return json.loads(base64.b64decode(match.group(1)).decode("utf-8"))
+
+
+def test_sites_without_browser_reasoning_get_no_service_worker(tmp_path):
+    # The service worker reloads every graph page once and then proxies every
+    # request of the site; the reasoner assets add 8.5 MB. A site that never
+    # reasons in the browser leaves both out.
+    page = "```ontoink\nsource: onto.ttl\n```\n"
+    off = build_site(tmp_path / "off", page, {"browser_reasoning": False})
+    assert not (off / "coi-serviceworker.js").exists()
+    assert not (off / "assets" / "reasoner").exists()
+    # the injected tag, not the name: ontoink.js mentions the worker and is inlined
+    assert 'coi-serviceworker.js"></script>' not in index_html(off)
+    on = build_site(tmp_path / "on", page)
+    assert (on / "coi-serviceworker.js").exists()
+    assert (on / "assets" / "reasoner").is_dir()
+    assert 'coi-serviceworker.js"></script>' in index_html(on)

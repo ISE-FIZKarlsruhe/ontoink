@@ -21,6 +21,14 @@ class OntoinkPlugin(BasePlugin):
         # to gate CI; `strict_quality: true` fails the build unconditionally.
         ("quality_gate", config_options.Type(dict, default={})),
         ("strict_quality", config_options.Type(bool, default=False)),
+        # false: no look-ups of the namespaces' ontologies from any diagram, so a
+        # reader's browser contacts no third-party site because a graph opened.
+        ("deref", config_options.Type(bool, default=True)),
+        # false: no reasoning in the browser - the site gets neither the
+        # cross-origin-isolation service worker (it reloads every graph page
+        # once and then proxies every request of the site) nor the 8.5 MB of
+        # reasoner assets.
+        ("browser_reasoning", config_options.Type(bool, default=True)),
     )
 
     def on_config(self, config):
@@ -132,7 +140,8 @@ class OntoinkPlugin(BasePlugin):
                             config.get("use_directory_urls", True),
                         )
                     )
-        if (res / "coi-serviceworker.js").is_file():
+        browser_reasoning = self.config.get("browser_reasoning", True)
+        if browser_reasoning and (res / "coi-serviceworker.js").is_file():
             files.append(
                 File(
                     "coi-serviceworker.js",
@@ -152,7 +161,7 @@ class OntoinkPlugin(BasePlugin):
         # because bundle.mjs contains
         # `new Worker(new URL("./worker.js", import.meta.url))`.
         reasoner_dir = res / "assets" / "reasoner"
-        if reasoner_dir.is_dir():
+        if browser_reasoning and reasoner_dir.is_dir():
             for p in sorted(reasoner_dir.iterdir()):
                 if p.is_file():
                     files.append(
@@ -239,7 +248,7 @@ class OntoinkPlugin(BasePlugin):
         # twice — dedup handles it — but omitting the duplicate keeps the
         # emitted HTML minimal).
         sw_tag = ""
-        if "coi-serviceworker.js" not in output:
+        if self.config.get("browser_reasoning", True) and "coi-serviceworker.js" not in output:
             sw_tag = f'<script src="{root}coi-serviceworker.js"></script>\n'
 
         # Self-hosted third-party libs (no CDN) — offline + strict-CSP friendly.
@@ -257,9 +266,10 @@ class OntoinkPlugin(BasePlugin):
         # from the console.
         from . import __version__
 
+        deref_js = "" if self.config.get("deref", True) else "window.ONTOINK_DEREF=false;"
         base_tag = (
             f"<script>window.ONTOINK_ASSET_BASE={json.dumps(asset_base)};"
-            f"window.ONTOINK_VERSION={json.dumps(__version__)};</script>\n"
+            f"window.ONTOINK_VERSION={json.dumps(__version__)};{deref_js}</script>\n"
         )
 
         # DSL parser goes BEFORE ontoink.js so `window.ontoinkDsl` is set

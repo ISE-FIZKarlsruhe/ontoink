@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0] - 2026-12-21
+
+### Added — for sites that switch graphs and keep their readers' requests on the site
+
+All four are opt-in; every default is unchanged.
+
+- **An off switch for the look-ups of namespace ontologies.** After every mount a diagram fetched each namespace's site (a `/health` check, a registry, the namespace IRI itself) to fill the popup's **More…** panel, and repeated the failed look-ups on every mount. Each look-up is a request from the reader's browser to a third-party site, and the drawing does not depend on them. A site turns them off with the plugin option `deref: false` (it writes `window.ONTOINK_DEREF = false`); a diagram with the fence key `deref: false` or `ontoink.embed(el, {deref: false})`; a graph with `"deref": false` in its JSON. The **Fetch from web** button is then not shown, and **More…** shows what the graph itself says.
+- **`ontoink.destroy(id)`** unmounts a diagram: its document-level listeners (popup and overlay dragging, the context menu and its keys, now registered with one AbortController per container), its Cytoscape core, its graph and side-store attributes and its markup. A page that loads graph after graph into one panel no longer keeps listeners, and closures over the graphs it showed before, for every switch.
+- **The plugin option `browser_reasoning: false`** leaves out the cross-origin-isolation service worker (it reloads every graph page once and then passes every request of the site through itself) and the 8.5 MB of reasoner assets, for sites that do not reason in the browser.
+- **Expression nodes list the IRIs they mention.** `data.members` of an `expr_…` node holds the named IRIs inside the class expression, at any depth, without the OWL, RDF, RDFS and XSD vocabulary. A page can then highlight an entity that is drawn only inside an expression. The drawing is unchanged.
+
 ## [0.8.2] - 2026-12-02
 
 ### Fixed — things in the graph lay on each other

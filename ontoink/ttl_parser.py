@@ -667,6 +667,28 @@ def _manchester(node, g: Graph, name=_display_name, _seen: frozenset = frozenset
     return "anonymous class"
 
 
+_VOCABULARY_PREFIXES = (str(OWL), str(RDF), str(RDFS), str(XSD))
+
+
+def _expression_members(node: BNode, g: Graph) -> List[str]:
+    """The named IRIs an anonymous class expression mentions, at any depth
+    (restriction properties and fillers, list members of unions and
+    intersections), without the OWL, RDF, RDFS and XSD vocabulary. A page
+    highlights an entity drawn only inside the expression through them."""
+    out, stack, seen = set(), [node], set()
+    while stack:
+        n = stack.pop()
+        if n in seen:
+            continue
+        seen.add(n)
+        for _p, o in g.predicate_objects(n):
+            if isinstance(o, BNode):
+                stack.append(o)
+            elif isinstance(o, URIRef) and not str(o).startswith(_VOCABULARY_PREFIXES):
+                out.add(str(o))
+    return sorted(out)
+
+
 def _expression_node_data(node: BNode, g: Graph) -> dict:
     """The node an anonymous class expression is drawn as.
 
@@ -687,6 +709,7 @@ def _expression_node_data(node: BNode, g: Graph) -> dict:
         "source": "",
         "namespace": "",
         "anonymous": True,
+        "members": _expression_members(node, g),
     }
 
 

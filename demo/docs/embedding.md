@@ -57,8 +57,18 @@ ontoink.embed("my-graph", {
 | `height` | `500px` | Canvas height. |
 | `editor` | `true` | Show the **Edit & Validate** panel. |
 | `reasoning` | `true` | Show the **Reasoning** button. |
+| `graph` | — | A graph built ahead (the JSON of `ontoink.ttl_parser.parse_ttl_to_cytoscape`), used instead of `ttl`. |
+| `deref` | `true` | `false`: no look-ups of the namespaces' ontologies from this diagram, so the reader's browser contacts no other site. |
 
 Returns the container's `id`. You can also pass an element instead of an id.
+
+### `ontoink.destroy(id)`
+
+Unmounts a diagram: its document-level listeners, its Cytoscape core, its graph and side-store attributes and its markup. The container element stays, so a page can load graph after graph into one panel with `destroy(id)` and `embed(id, …)` without keeping anything of the graphs it showed before. Returns `false` for an id that is not mounted.
+
+### Highlighting entities inside class expressions
+
+An entity that occurs only inside an anonymous class expression is drawn as part of that expression's node, whose `iri` is empty. The node's `data.members` lists the named IRIs the expression mentions, at any depth, so a page can select the expression node for such an entity through `ontoink.getInstance(id).cy`.
 
 ## Content-Security-Policy
 

@@ -16,6 +16,46 @@ var ontoink = (function () {
   function esc(s) { return s ? s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;") : ""; }
   function copyText(t, btn) { navigator.clipboard.writeText(t).catch(function(){}); var o=btn.textContent; btn.textContent="Copied!"; setTimeout(function(){btn.textContent=o;},1200); }
   function removePopup(c) { var o=c.querySelector(".ov-popup"); if(o) o.remove(); }
+  // Document-level listeners of one diagram, removable together. Each is
+  // registered with its container's AbortController signal, which
+  // destroy(id) aborts; a page that loads graph after graph into one panel
+  // then keeps no listener (and no closure over an old diagram) per switch.
+  // key: the container id, or an element inside the container. Without a
+  // container, or without AbortController, the listener is added as before.
+  var _docAborts = {};
+  function _onDoc(key, type, fn, opts) {
+    var id = typeof key === "string" ? key : null;
+    if (!id && key && typeof key.closest === "function") {
+      var host = key.closest(".ontoink-container");
+      id = host ? host.id : null;
+    }
+    var o = Object.assign({}, opts || {});
+    if (id && typeof AbortController !== "undefined") {
+      if (!_docAborts[id]) _docAborts[id] = new AbortController();
+      o.signal = _docAborts[id].signal;
+    }
+    document.addEventListener(type, fn, o);
+  }
+
+  // Unmount a diagram: its document listeners, its Cytoscape core, its
+  // graph and side-store attributes and its markup. The container element
+  // stays, ready for the next embed(). False for an id that is not mounted.
+  function destroy(id) {
+    if (_docAborts[id]) { _docAborts[id].abort(); delete _docAborts[id]; }
+    var inst = instances[id];
+    if (!inst) return false;
+    if (inst.cy) { try { inst.cy.destroy(); } catch (e) {} }
+    clearTimeout(inst._viewSaveT);
+    delete instances[id];
+    var el = typeof document !== "undefined" ? document.getElementById(id) : null;
+    if (el) {
+      el.removeAttribute("data-ontoink-side-store");
+      el.removeAttribute("data-ontoink-graph");
+      el.innerHTML = "";
+    }
+    return true;
+  }
+
   function makePopupDraggable(popup) {
     var ox, oy, sx, sy, dragging = false;
     var head = popup.querySelector(".ov-popup-head");
@@ -27,12 +67,12 @@ var ontoink = (function () {
       ox = parseFloat(popup.style.left)||0; oy = parseFloat(popup.style.top)||0;
       sx = e.clientX; sy = e.clientY; e.preventDefault();
     });
-    document.addEventListener("mousemove", function(e) {
+    _onDoc(popup, "mousemove", function(e) {
       if (!dragging) return;
       popup.style.left = (ox + e.clientX - sx) + "px";
       popup.style.top = (oy + e.clientY - sy) + "px";
     });
-    document.addEventListener("mouseup", function() { if (dragging) { dragging = false; head.style.cursor = "grab"; } });
+    _onDoc(popup, "mouseup", function() { if (dragging) { dragging = false; head.style.cursor = "grab"; } });
   }
 
   // ── Drag support for overlay boxes ──────────────────────────────────────
@@ -50,13 +90,13 @@ var ontoink = (function () {
       sx = e.clientX; sy = e.clientY;
       e.preventDefault();
     });
-    document.addEventListener("mousemove", function(e) {
+    _onDoc(el, "mousemove", function(e) {
       if (!dragging) return;
       el.style.left = (ox + e.clientX - sx) + "px";
       el.style.top = (oy + e.clientY - sy) + "px";
       el.style.bottom = "auto"; el.style.right = "auto";
     });
-    document.addEventListener("mouseup", function() { if (dragging) { dragging = false; handle.style.cursor = "grab"; } });
+    _onDoc(el, "mouseup", function() { if (dragging) { dragging = false; handle.style.cursor = "grab"; } });
 
     // Resize handle
     var resizer = document.createElement("div");
@@ -67,12 +107,12 @@ var ontoink = (function () {
       resizing = true; rw = el.offsetWidth; rh = el.offsetHeight; rsx = e.clientX; rsy = e.clientY;
       e.preventDefault(); e.stopPropagation();
     });
-    document.addEventListener("mousemove", function(e) {
+    _onDoc(el, "mousemove", function(e) {
       if (!resizing) return;
       el.style.width = Math.max(140, rw + e.clientX - rsx) + "px";
       el.style.maxWidth = "none";
     });
-    document.addEventListener("mouseup", function() { resizing = false; });
+    _onDoc(el, "mouseup", function() { resizing = false; });
   }
 
   // ── Canvas 2D drawing for export overlays ───────────────────────────────
@@ -779,9 +819,25 @@ var ontoink = (function () {
     return { triples: triples, prefixes: prefixes };
   }
 
+  // Looking up the namespaces' ontologies sends every reader's IP address to
+  // each namespace's site, and the drawing does not depend on it (the results
+  // only fill the popup's "More…" panel). A site turns the look-ups off with
+  // window.ONTOINK_DEREF = false (plugin option `deref: false`), with
+  // data-deref="false" on a container (fence key `deref: false`, or
+  // embed(el, {deref: false})), or with "deref": false in the graph JSON.
+  function derefAllowed(inst, el) {
+    if (typeof window !== "undefined" && window.ONTOINK_DEREF === false) return false;
+    if (inst && inst.data && inst.data.deref === false) return false;
+    var c = el || (inst && inst.cy && typeof inst.cy.container === "function" ? inst.cy.container() : null);
+    var host = c && typeof c.closest === "function" ? (c.closest(".ontoink-container") || c) : c;
+    if (host && typeof host.getAttribute === "function" && host.getAttribute("data-deref") === "false") return false;
+    return true;
+  }
+
   // Auto-fetch all unique namespaces used in the graph and cache their ontology data
   function autoDerefNamespaces(inst) {
     if (!inst || !inst.cy) return;
+    if (!derefAllowed(inst)) return;
     var namespaces = {};
     // Collect unique namespaces from all nodes and edges
     inst.cy.nodes().forEach(function(n) {
@@ -823,6 +879,7 @@ var ontoink = (function () {
 
     var containerId = popup.closest(".ontoink-container")?.id;
     var inst = containerId ? instances[containerId] : null;
+    var webOk = derefAllowed(inst, popup.closest(".ontoink-container"));
     var info = {};
 
     // Check deref cache (populated by autoDerefNamespaces or previous lookups)
@@ -863,10 +920,13 @@ var ontoink = (function () {
       }
       h += '<div style="margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">'
         + '<a href="' + esc(iri) + '" target="_blank" style="font-size:11px;color:#2563eb;">Open IRI \u2197</a>'
-        + '<button class="ov-btn ov-deref-fetch-btn" style="font-size:10px;padding:2px 8px;" data-oi-onclick="ontoink.derefIriRemote(\'' + esc(iri).replace(/'/g, "\\'") + '\',this)">Fetch from web</button>'
+        + (webOk ? '<button class="ov-btn ov-deref-fetch-btn" style="font-size:10px;padding:2px 8px;" data-oi-onclick="ontoink.derefIriRemote(\'' + esc(iri).replace(/'/g, "\\'") + '\',this)">Fetch from web</button>' : '')
         + '</div>';
       el.innerHTML = h;
       if (inst) { if (!inst._derefCache) inst._derefCache = {}; inst._derefCache[iri] = info; }
+    } else if (!webOk) {
+      // No local data, and the site turned web look-ups off
+      el.innerHTML = '<div class="ov-popup-meta" style="color:#9ca3af;">No more information about this IRI in this graph.</div>';
     } else {
       // No local data at all → try fetching immediately
       el.innerHTML = '<div class="ov-popup-meta" style="color:#9ca3af;">Loading from web\u2026</div>';
@@ -882,6 +942,7 @@ var ontoink = (function () {
     var popup = btn.closest(".ov-popup");
     var containerId = popup.closest(".ontoink-container")?.id;
     var inst = containerId ? instances[containerId] : null;
+    if (!derefAllowed(inst, popup.closest(".ontoink-container"))) return;
 
     // Toggle off if already shown
     var prevRemote = popup.querySelector(".ov-deref-remote");
@@ -5048,12 +5109,12 @@ var ontoink = (function () {
       var tag = t && t.tagName;
       return tag === "TEXTAREA" || tag === "INPUT" || (t && t.isContentEditable);
     };
-    document.addEventListener("mousedown", function (e) {
+    _onDoc(containerId, "mousedown", function (e) {
       if (isStale()) return;
       var m = container.querySelector(".ov-ctxmenu");
       if (m && !m.contains(e.target)) closeContextMenu(container);
     });
-    document.addEventListener("keydown", function (e) {
+    _onDoc(containerId, "keydown", function (e) {
       if (isStale() || !isMine()) return;
       var inMenu = container.querySelector(".ov-ctxmenu");
       if (e.key === "Escape") {
@@ -10344,6 +10405,9 @@ var ontoink = (function () {
     el.setAttribute("data-show-legend", String(opts.legend !== false));
     el.setAttribute("data-show-ns", String(opts.namespaces !== false));
     el.setAttribute("data-reasoner", opts.reasoner || "");
+    // deref:false turns off the look-ups of namespace ontologies for this diagram
+    if (opts.deref === false) el.setAttribute("data-deref", "false");
+    else if (opts.deref === true) el.removeAttribute("data-deref");
     el.innerHTML = _oiEmbedSkeleton(id, opts);
     wireHandlers(el);
     _oiInstallObserver();
@@ -11899,6 +11963,7 @@ var ontoink = (function () {
     listStylePresets: listStylePresets,
     // Embeddable build — CSP-safe handler wiring + programmatic mount.
     embed: embed,
+    destroy: destroy,
     wireHandlers: wireHandlers,
     // Size & typography (Edit Layout) and the selection/context
     // menu. `ctxAction` is the single verb dispatcher the menu markup calls

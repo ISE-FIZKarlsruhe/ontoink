@@ -226,6 +226,7 @@ Each `ontoink` code block accepts these YAML options:
 | `layout`     | auto     | First layout: `stratified`, `dagre`, `cose`, `circle`, `concentric`, `breadthfirst` or `grid`. Auto = Dagre under 500 nodes, Stratified above |
 | `lod`        | auto     | First level of detail, `0`–`6` (the **Show** presets) |
 | `view`       | optional | A view file saved with **Save view** — what is shown, the layout and its settings, nodes you moved — so every reader opens on it |
+| `deref`      | `true`   | Look up the namespaces' ontologies on the web to fill the popup's **More…** panel. `false` keeps this diagram from contacting other sites |
 
 ### Large ontologies: the Stratified layout and saved views
 
@@ -356,6 +357,19 @@ plugins:
         max_shape_drift: 0
       strict_quality: true     # fail the build outright; omit to rely on --strict
 ```
+
+## Requests to other sites
+
+By default a diagram looks up the ontology of each namespace it shows, to fill the popup's **More…** panel and the SPARQL autocomplete. Each look-up is a request from the reader's browser to that namespace's site. The drawing does not depend on them. Graph pages also load a service worker that makes the page cross-origin isolated, which the in-browser reasoner needs; it reloads the page once and then passes every request of the site through itself. Two plugin options turn these off for the whole site:
+
+```yaml
+plugins:
+  - ontoink:
+      deref: false              # no look-ups of namespace ontologies
+      browser_reasoning: false  # no service worker and no reasoner assets (8.5 MB)
+```
+
+With `browser_reasoning: false`, set `reasoning: false` on the diagrams too, so no **Reasoning** button offers a reasoner the site does not ship. A single diagram can opt out of the look-ups with the fence key `deref: false`.
 
 ---
 

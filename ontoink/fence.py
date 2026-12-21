@@ -391,6 +391,8 @@ def render_ontoink(source, language, class_name, options, md, **kwargs):
         show_ns = str(config.get("namespaces", "true")).lower() == "true"
 
         show_reasoning = str(config.get("reasoning", "true")).lower() == "true"
+        # deref: false - no look-ups of the namespaces' ontologies from this diagram
+        deref_attr = ' data-deref="false"' if str(config.get("deref", "true")).lower() == "false" else ""
         # Optional per-diagram default reasoner for the dropdown, e.g.
         #   reasoner: owlrl            (→ Server: OWL-RL)
         #   reasoner: server:owlready2 | browser | auto
@@ -426,7 +428,7 @@ def render_ontoink(source, language, class_name, options, md, **kwargs):
             f'data-ontoink-graph="{b64_data}" '
             f'data-ontoink-side-store="{side_b64}" '
             f'data-show-legend="{str(show_legend).lower()}" '
-            f'data-reasoner="{default_reasoner}" '
+            f'data-reasoner="{default_reasoner}"{deref_attr} '
             f'data-show-ns="{str(show_ns).lower()}">\n'
             f'  <div class="ov-toolbar">\n'
             f'    <div class="ov-toolbar-group">\n'
