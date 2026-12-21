@@ -1,6 +1,6 @@
 ## OntoInk 0.8.1
 
-The graph shows what the ontology has, and nothing twice. Classes named by blank nodes, OWL's own vocabulary drawn as classes, annotation properties drawn as individuals and labels drawn beside their own nodes are gone. Showing inferences no longer rearranges the diagram ([#8](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/8)), and the prefix map is checked against Bioregistry ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9)).
+The graph shows what the ontology has, and nothing twice. Classes named by blank nodes, OWL's own vocabulary drawn as classes, annotation properties drawn as individuals and labels drawn beside their own nodes are gone. Showing inferences no longer rearranges the diagram ([#8](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/8)), and the prefix map is checked against the Semantic Farm ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9)).
 
 ### Fixed — anonymous classes were drawn as classes named by a blank node
 
@@ -46,9 +46,9 @@ The same expression is one node wherever it is used, and its id comes from its s
 - it sits on rings kept clear of everything drawn;
 - nothing already drawn moves.
 
-### Added — the prefix map is checked against Bioregistry ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9))
+### Added — the prefix map is checked against the Semantic Farm ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9))
 
-Each prefix a file declares is checked against Bioregistry's OBO-context extended prefix map, bundled with the package: 2,499 records, retrieved 2026-12-01.
+Each prefix a file declares is checked against the Semantic Farm's OBO-context extended prefix map, bundled with the package: 2,499 records, retrieved 2026-12-01.
 
 **What is said:**
 - **A URI that is another way of writing a namespace's, or a slip of it**, is told the namespace's URI. Examples are `https://www.w3.org/2000/01/rdf-schema#` for RDF Schema's `http`, and OWL-Time without its `#`. This is a warning: terms under such a URI are other IRIs, which no tool takes for the namespace's.
@@ -59,13 +59,13 @@ Each prefix a file declares is checked against Bioregistry's OBO-context extende
 - a project namespace that shares a registered prefix's name, such as a game ontology's `go`;
 - the default prefix;
 - the XML namespace, as the XML Namespaces spec writes it;
-- `http` where Bioregistry links with `https`: the terms of Creative Commons and DBpedia are `http` IRIs, so `https` would rename them.
+- `http` where the Semantic Farm links with `https`: the terms of Creative Commons and DBpedia are `http` IRIs, so `https` would rename them.
 
 **Why the OBO context rather than the `bioregistry.epm.json` the issue links:** its preferred prefixes are the resources' own, `CHEBI` for OBO ontologies and `rdfs` for W3C's vocabularies, which are the issue's two examples. The default context prefers `chebi`.
 
 **Where it shows:** two smells in the statistics panel, and the prefix legend, where an advised prefix carries the better choice in amber. In the JSON it is `prefixAdvice`.
 
-**Licence:** Bioregistry's curated data are CC0; its aggregated data come under their original licenses (`NOTICE`). `scripts/build_prefix_map.py` rebuilds the map from a newer export, with the same bytes for the same input.
+**Licence:** The Semantic Farm's curated data are CC0; its aggregated data come under their original licenses (`NOTICE`). `scripts/build_prefix_map.py` rebuilds the map from a newer export, with the same bytes for the same input.
 
 ### Changed — a label is drawn once ([#10](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/10))
 

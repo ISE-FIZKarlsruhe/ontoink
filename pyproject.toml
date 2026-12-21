@@ -125,7 +125,7 @@ ontoink = [
     # on /assets/shacl/shacl.mjs and silently degraded to the cardinality-only
     # validateMinimal() fallback.
     "resources/assets/shacl/*",
-    # 0.8.1 — Bioregistry's OBO-context prefix map, which the prefix advice reads (#9). Without
+    # 0.8.1 — the Semantic Farm's OBO-context prefix map, which the prefix advice reads (#9). Without
     # this line the wheel would ship ontoink/prefix_advice.py and not the map it opens.
     "resources/prefixes/*",
 ]

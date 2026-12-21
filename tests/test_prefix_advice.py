@@ -1,13 +1,13 @@
-"""The prefix map is checked against Bioregistry, and a better choice is said.
+"""The prefix map is checked against the Semantic Farm, and a better choice is said.
 
 Issue #9: "practitioners often make mistakes and typos when creating RDF, and even more often, they
 choose cryptic/uninformative CURIE prefixes" - for instance `https://www.w3.org/2000/01/rdf-schema#`
 for `rdfs`, where `http://` is right, or `chebi` where the upstream resource prefers `CHEBI`.
 
-The map is Bioregistry's OBO context (`obo.epm.json`), bundled with the package: each namespace's
+The map is the Semantic Farm's OBO context (`obo.epm.json`), bundled with the package: each namespace's
 preferred prefix and URI, with the synonyms it is also written with. Its preferred prefixes are the
 resources' own - `CHEBI`, `GO`, `BFO`; `rdfs`, `owl`, `skos` - which are the issue's two examples;
-Bioregistry's default context (`bioregistry.epm.json`) prefers `chebi`, the opposite of the second.
+the Semantic Farm's default context (`bioregistry.epm.json`) prefers `chebi`, the opposite of the second.
 
 What is said:
 - a URI written as one of a namespace's synonyms, or as a near miss of it - `https` for `http`, a
@@ -87,7 +87,7 @@ def test_a_near_miss_of_a_registered_uri_is_told_the_uri():
 
 
 def test_an_http_namespace_is_never_told_https():
-    """Bioregistry records https for Creative Commons' and DBpedia's namespaces, as the form to link
+    """The Semantic Farm records https for Creative Commons' and DBpedia's namespaces, as the form to link
     to; their terms are http IRIs, and data written with https would name other terms. Measured on
     OntoBoard's patterns: `cc:` in 6 files, DBpedia's ontology in 3. The prefix advice stands."""
     advice = prefix_advice.advise({"ns": "http://creativecommons.org/ns#",
@@ -99,7 +99,7 @@ def test_an_http_namespace_is_never_told_https():
 
 def test_the_xml_namespace_is_left_as_the_xml_namespaces_spec_writes_it():
     """OWL API and rdflib write `xml: <http://www.w3.org/XML/1998/namespace>`, which is that
-    namespace's name; Bioregistry's record ends in '#'. It was 162 of OntoBoard's 322 files."""
+    namespace's name; the Semantic Farm's record ends in '#'. It was 162 of OntoBoard's 322 files."""
     assert prefix_advice.advise({"xml": "http://www.w3.org/XML/1998/namespace"}) == {}
 
 
@@ -169,18 +169,19 @@ def test_the_prefix_legend_marks_advised_prefixes_and_shows_an_advised_built_in(
 
     assert "<b>chebi:</b>" in html and "→ CHEBI:" in html
     assert "<b>rdfs:</b>" in html and "→ http://www.w3.org/2000/01/rdf-schema#" in html
-    assert "Bioregistry" in html
+    assert "Semantic Farm" in html
+    assert "Bioregistry" not in html
 
 
 # ------------------------------------------------------------------ the map itself
 
 
-def test_the_map_is_bioregistrys_obo_context_and_says_its_licences():
-    """Bioregistry: "The manually curated portions of these data are available under the CC0 1.0
+def test_the_map_is_semantic_farms_obo_context_and_says_its_licences():
+    """Semantic Farm: "The manually curated portions of these data are available under the CC0 1.0
     Universal License. Aggregated data are redistributed under their original licenses." """
     source = prefix_advice.SOURCE
 
-    assert source["name"] == "Bioregistry"
+    assert source["name"] == "Semantic Farm"
     assert source["context"] == "obo"
     assert source["license"].startswith("CC0-1.0")
     assert "original licenses" in source["license"]

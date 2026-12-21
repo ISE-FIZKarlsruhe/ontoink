@@ -19,7 +19,7 @@ All notable changes to OntoInk are documented here. This project follows [Semant
 ### Added
 
 - **Each graph says which OntoInk drew it**, at the right of its toolbar, with a link to that version's release notes.
-- **[Bioregistry Prefixes](examples/bioregistry-prefixes.md)**, an example of the prefix advice.
+- **[Semantic Farm Prefixes](examples/semantic-farm-prefixes.md)**, an example of the prefix advice.
 
 ## [0.8.1] - 2026-12-01
 
@@ -35,9 +35,9 @@ All notable changes to OntoInk are documented here. This project follows [Semant
 - **Showing inferences keeps your layout** ([#8](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/8)). *Show inferences on graph* no longer lays the whole graph out again. Nodes you moved stay where you put them, and a node only an inference brings goes beside what it is joined to.
 - **A label is drawn once** ([#10](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/10)). A node's `rdfs:label` is its name, so it is no longer drawn again as a literal beside the node. `predicates: {show_label_triples: true}` brings the triples back.
 
-### Added — your prefixes, checked against Bioregistry ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9))
+### Added — your prefixes, checked against the Semantic Farm ([#9](https://github.com/ISE-FIZKarlsruhe/ontoink/issues/9))
 
-- **Each prefix you declare is checked against Bioregistry** ([OBO context](https://bioregistry.io)).
+- **Each prefix you declare is checked against the Semantic Farm** ([OBO context](https://semanfic.farm)).
   - A slip in a namespace's URI is said: `https` for RDF Schema's `http`, or a lost `#`.
   - So is a prefix other than the preferred one, such as `chebi` for `CHEBI`, or a tool's `ns1` for `obo`.
   - The advice shows on the prefix legend and in the statistics panel's quality smells.
